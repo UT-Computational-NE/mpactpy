@@ -226,19 +226,20 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
                 crd_specs = Core.CrdSpecs([unequal_material, material], material, 38.1, 960, "top"))
 
     output = core.write_to_string(prefix="  ",
-                                  assembly_mpact_ids={assembly: 3},
-                                  material_mpact_ids={id(material): 7, id(unequal_material): 8})
+                                  assembly_mpact_ids={assembly: 3})
     expected_output = "  core\n" + \
                       "    3 3 3\n" + \
                       "      3\n" + \
                       "  crd_bank\n" + \
                       "    A   -   ABC\n" + \
-                      "        -\n" + \
-                      "  crd_specs 8 7 / 7 / 38.1 960 / top\n"
+                      "        -\n"
     assert output == expected_output
+    output = core.crd_specs.write_to_string(prefix="  ", material_mpact_ids={id(material): 7, id(unequal_material): 8})
+    assert output == "  crd_specs 8 7 / 7 / 38.1 960 / top\n"
 
     core = Core([[assembly]], crd_bank=[[None]], crd_specs=Core.CrdSpecs([material], material, 38.1, 960))
-    assert core.write_to_string(assembly_mpact_ids={assembly: 1}).endswith("crd_bank\n  -\ncrd_specs 1 / 1 / 38.1 960\n")
+    assert core.write_to_string(assembly_mpact_ids={assembly: 1}).endswith("crd_bank\n  -\n")
+    assert core.crd_specs.write_to_string("", {id(material): 1}) == "crd_specs 1 / 1 / 38.1 960\n"
 
 def test_core_get_axial_slice(core):
     core_slice = core.get_axial_slice(0.5, 1.5)

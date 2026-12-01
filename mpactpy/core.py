@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import List, Any, Literal, Dict, Tuple, Optional, TypedDict, Collection, get_args
+from typing import List, Any, Literal, Dict, Tuple, Optional, TypedDict, Collection, Callable, get_args
 from math import isclose
 from itertools import accumulate
 from dataclasses import dataclass, replace
@@ -107,8 +107,6 @@ class Core():  # pylint: disable=too-many-public-methods
         row:    List[float]
         column: List[float]
 
-    Withdraw = Literal["top", "bottom"]
-
     @dataclass(frozen=True, eq=False)
     class CrdSpecs():
         """ A dataclass for the control rod specifications
@@ -134,14 +132,16 @@ class Core():  # pylint: disable=too-many-public-methods
             Section 4.3.11 pg 21
         """
 
+        Withdraw = Literal["top", "bottom"]
+
         control_materials: List[Material]
         swap_material:     Material
         travel_distance:   float
         max_steps:         int
-        withdraw:          Optional[Core.Withdraw] = None
+        withdraw:          Optional[Core.CrdSpecs.Withdraw] = None
 
         def __post_init__(self):
-            withdraw_options = get_args(Core.Withdraw) + (None,)
+            withdraw_options = get_args(Core.CrdSpecs.Withdraw) + (None,)
             assert len(self.control_materials) > 0,   "len(control_materials) = 0, expected > 0"
             assert self.travel_distance > 0.,         f"travel_distance = {self.travel_distance}, expected > 0"
             assert self.max_steps > 0,                f"max_steps = {self.max_steps}, expected > 0"
@@ -383,8 +383,7 @@ class Core():  # pylint: disable=too-many-public-methods
 
     def write_to_string(self,
                         prefix: str = "",
-                        assembly_mpact_ids = Dict[Assembly, int],
-                        material_mpact_ids: Optional[Dict[int, int]] = None) -> str:
+                        assembly_mpact_ids = Dict[Assembly, int]) -> str:
         """ Method for writing a to a string
 
         Parameter
@@ -393,8 +392,6 @@ class Core():  # pylint: disable=too-many-public-methods
             A prefix with which to start each line of the written output string
         assembly_mpact_ids : Dict[Lattice, int]
             A collection of Assemblies and their corresponding MPACT IDs
-        material_mpact_ids : Optional[Dict[int, int]]
-            The MPACT IDs of the Materials, keyed by the id() of each Material
 
         Returns
         -------
@@ -409,32 +406,26 @@ class Core():  # pylint: disable=too-many-public-methods
             assemblies = unique(assembly for row in assembly_map for assembly in row if assembly)
             assembly_mpact_ids = {assembly: i+1 for i, assembly in enumerate(assemblies)}
 
-        id_length = max(len(str(assembly_mpact_ids[assembly])) if assembly is not None else 0
-                        for row in assembly_map for assembly in row)
+        def write_map(core_map: List[List[Any]], to_str: Callable[[Any], str],
+                      comments: Dict[Optional[int], Comments]) -> str:
+            core_map, _ = self._trim_empty_boundary(core_map)
+            rows        = [["" if assembly is None else to_str(value) for value, assembly in zip(values, assemblies)]
+                           for values, assemblies in zip(core_map, assembly_map)]
+            length      = max(len(entry) for row in rows for entry in row)
+            return "".join(write_line(prefix + "  ", list_to_str(row, length).rstrip(), comments.get(i))
+                           for i, row in enumerate(rows, start=first_row))
 
         string = "core"
         if len(self.symmetry_opt)    > 0:
             string += f" {self.symmetry_opt}"
         if len(self.quarter_sym_opt) > 0:
             string += f" {self.quarter_sym_opt}"
-        string = write_line(prefix, string, self.comments.get(None))
-        for i, row in enumerate(assembly_map, start=first_row):
-            assemblies = [assembly_mpact_ids[assembly] if assembly is not None else "" for assembly in row]
-            string += write_line(prefix + "  ", list_to_str(assemblies, id_length).rstrip(), self.comments.get(i))
+        string  = write_line(prefix, string, self.comments.get(None))
+        string += write_map(self.assembly_map, lambda assembly: str(assembly_mpact_ids[assembly]), self.comments)
 
         if self.crd_bank is not None:
-            crd_bank, _  = self._trim_empty_boundary(self.crd_bank)
-            label_length = max((len(label) for row in crd_bank for label in row if label is not None), default=1)
             string += prefix + "crd_bank\n"
-            for labels, assemblies in zip(crd_bank, assembly_map):
-                labels = ["" if assembly is None else label if label is not None else "-"
-                          for label, assembly in zip(labels, assemblies)]
-                string += prefix + f"  {list_to_str(labels, label_length).rstrip()}\n"
-
-        if self.crd_specs is not None:
-            if material_mpact_ids is None:
-                material_mpact_ids = {id(material): i+1 for i, material in enumerate(self.materials)}
-            string += self.crd_specs.write_to_string(prefix, material_mpact_ids)
+            string += write_map(self.crd_bank, lambda label: "-" if label is None else label, {})
         return string
 
 
