@@ -109,14 +109,14 @@ def split_deck(text: str) -> List[Block]:
     for number, string in enumerate(text.splitlines(), start=1):
         if string.startswith("."):
             break
-        string, bang, comment = string.partition("!")
-        tokens = re.findall(r'"[^"]*"|\S+', string)
+        content, bang, comment = string.partition("!")
+        tokens                 = re.findall(r'"[^"]*"|\S+', content)
         if not tokens:
             if bang:
                 leading.append(comment)
             continue
         inline = comment if bang else None
-        if not string[0].isspace():
+        if not content[0].isspace():
             assert len(tokens) == 1 or tokens[0].upper() == "CASEID", \
                 f"line {number}: text after block name {tokens[0]}"
             if blocks:

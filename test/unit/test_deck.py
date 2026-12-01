@@ -14,8 +14,8 @@ MATERIAL
 !   U234 1.0E-06
     U238 2.0E-02
   ! No more materials
-GEOM
-  mod_dim 1.26 1.26 10.0
+geom
+  MOD_DIM 1.26 1.26 10.0
   module 1 2 2 1
     1 1
     1 1
@@ -26,13 +26,14 @@ STATE
   deplete DAYS 0.0 1.0
     2.0 3.0
   not_in_manual T
+  ! End of deck
 .
 NOT_A_BLOCK
 """
 
 def test_split_deck():
     blocks = split_deck(DECK)
-    assert [block.name for block in blocks] == ["CASEID", "MATERIAL", "GEOM", "STATE"]
+    assert [block.name for block in blocks] == ["CASEID", "MATERIAL", "geom", "STATE"]
     assert blocks[0].line.tokens == ["CASEID", "test", '"a description"']
     assert blocks[0].line.comments == Comments([" Deck header"])
     assert blocks[0].cards == []
@@ -47,7 +48,7 @@ def test_split_deck():
     assert blocks[1].trailing == [" No more materials"]
 
     geom = blocks[2]
-    assert [card.keyword for card in geom.cards] == ["mod_dim", "module", "crd_bank"]
+    assert [card.keyword for card in geom.cards] == ["MOD_DIM", "module", "crd_bank"]
     assert [card.number for card in geom.cards] == [11, 12, 15]
     assert [line.tokens for line in geom.cards[1].lines] == [["module", "1", "2", "2", "1"], ["1", "1"], ["1", "1"]]
     assert [line.number for line in geom.cards[1].lines] == [12, 13, 14]
@@ -56,6 +57,7 @@ def test_split_deck():
     state = blocks[3]
     assert [card.keyword for card in state.cards] == ["deplete", "not_in_manual"]
     assert [line.tokens for line in state.cards[0].lines] == [["deplete", "DAYS", "0.0", "1.0"], ["2.0", "3.0"]]
+    assert state.trailing == [" End of deck"]
 
 def test_split_deck_errors():
     with pytest.raises(AssertionError, match="line 1"):
