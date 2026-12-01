@@ -108,7 +108,6 @@ OPTION
     assert output.count("  mat ") == 3
     assert "  crd_specs 3 / 2 / 38.1 960 / top\n" in output
 
-
 def test_model_key_value_blocks(core, material):
     state = KeyValueBlock("STATE")
     state.add("power", "100.0", comment="full power")

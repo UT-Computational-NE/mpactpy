@@ -158,34 +158,23 @@ def test_core_equality(core, equal_core, unequal_core, assembly, material, equal
 
     crd_specs = Core.CrdSpecs([material], material, 38.1, 960, "top")
     core      = Core([[assembly, assembly]], crd_bank=[["A", None]], crd_specs=crd_specs)
-    assert core == Core([[assembly, assembly]], crd_bank=[["A", None]],
-                        crd_specs=Core.CrdSpecs([material], material, 38.1*(1+1e-6), 960, "top"))
-    assert core != Core([[assembly, assembly]], crd_specs=crd_specs)
-    assert core != Core([[assembly, assembly]], crd_bank=[["A", None]])
-    assert core != Core([[assembly, assembly]], crd_bank=[[None, "A"]], crd_specs=crd_specs)
-    for args in [([equal_material], material,       38.1, 960, "top"   ),
-                 ([material],       equal_material, 38.1, 960, "top"   ),
-                 ([material],       material,       30.0, 960, "top"   ),
-                 ([material],       material,       38.1, 100, "top"   ),
-                 ([material],       material,       38.1, 960, "bottom")]:
-        assert core != Core([[assembly, assembly]], crd_bank=[["A", None]], crd_specs=Core.CrdSpecs(*args))
+    close     = Core([[assembly, assembly]], crd_bank=[["A", None]],
+                     crd_specs=Core.CrdSpecs([material], material, 38.1*(1+1e-6), 960, "top"))
+    assert core == close and hash(core) == hash(close)
+    for other in [Core([[assembly, assembly]], crd_specs=crd_specs),
+                  Core([[assembly, assembly]], crd_bank=[["A", None]]),
+                  Core([[assembly, assembly]], crd_bank=[[None, "A"]], crd_specs=crd_specs)] + \
+                 [Core([[assembly, assembly]], crd_bank=[["A", None]], crd_specs=Core.CrdSpecs(*args))
+                  for args in [([equal_material], material,       38.1, 960, "top"   ),
+                               ([material],       equal_material, 38.1, 960, "top"   ),
+                               ([material],       material,       30.0, 960, "top"   ),
+                               ([material],       material,       38.1, 100, "top"   ),
+                               ([material],       material,       38.1, 960, "bottom")]]:
+        assert core != other and hash(core) != hash(other)
 
-def test_core_hash(core, equal_core, unequal_core, assembly, material, equal_material):
+def test_core_hash(core, equal_core, unequal_core):
     assert hash(core) == hash(equal_core)
     assert hash(core) != hash(unequal_core)
-
-    crd_specs = Core.CrdSpecs([material], material, 38.1, 960, "top")
-    core      = Core([[assembly, assembly]], crd_bank=[["A", None]], crd_specs=crd_specs)
-    assert hash(core) == hash(Core([[assembly, assembly]], crd_bank=[["A", None]],
-                                   crd_specs=Core.CrdSpecs([material], material, 38.1*(1+1e-6), 960, "top")))
-    assert hash(core) != hash(Core([[assembly, assembly]], crd_specs=crd_specs))
-    assert hash(core) != hash(Core([[assembly, assembly]], crd_bank=[[None, "A"]], crd_specs=crd_specs))
-    for args in [([equal_material], material,       38.1, 960, "top"   ),
-                 ([material],       equal_material, 38.1, 960, "top"   ),
-                 ([material],       material,       30.0, 960, "top"   ),
-                 ([material],       material,       38.1, 100, "top"   ),
-                 ([material],       material,       38.1, 960, "bottom")]:
-        assert hash(core) != hash(Core([[assembly, assembly]], crd_bank=[["A", None]], crd_specs=Core.CrdSpecs(*args)))
 
 def test_core_write_to_string(core, assembly, material, unequal_material):
     output = core.write_to_string(prefix="  ",
