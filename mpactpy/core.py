@@ -88,6 +88,7 @@ class Core():  # pylint: disable=too-many-public-methods
         Rows that are all empty at the edges of the map are not written and take no comments.
     crd_bank : Optional[List[List[Optional[str]]]]
         2-D map of the control bank labels
+        (None where there is no control rod, and wherever there is no assembly)
     crd_specs : Optional[CrdSpecs]
         The control rod specifications
     """
@@ -704,10 +705,13 @@ class Core():  # pylint: disable=too-many-public-methods
         share     = {material: material for material in material_cache.values()}
         crd_specs = self.crd_specs
         if crd_specs:
+            used = {id(material) for row in new_assembly_map for assembly in row if assembly
+                                 for material in assembly.materials}
+            def shared(material: Material) -> Material:
+                return material if id(material) in used else share.setdefault(material, material)
             crd_specs = replace(crd_specs,
-                                control_materials = [share.setdefault(material, material)
-                                                     for material in crd_specs.control_materials],
-                                swap_material     = share.setdefault(crd_specs.swap_material, crd_specs.swap_material))
+                                control_materials = [shared(material) for material in crd_specs.control_materials],
+                                swap_material     = shared(crd_specs.swap_material))
         return Core(new_assembly_map, crd_bank=self.crd_bank, crd_specs=crd_specs) \
                    .with_shared_materials(share, keep=self.materials)
 

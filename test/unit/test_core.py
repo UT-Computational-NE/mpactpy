@@ -345,6 +345,9 @@ def test_module_overlay(openmc_core, template_core, template_assembly, template_
     lattice  = Lattice([[module, module], [module, module]])
     assembly = Assembly([lattice, lattice, lattice, lattice])
     mask     = {assembly: {lattice: {module: {pin: pin_mask for pin in pins}}}}
-    core     = Core([[assembly, assembly]]).overlay(geometry, offset, mask, PinMesh.OverlayPolicy(method="centroid", num_procs=2),
-                                                    overlay_material_cache)
+    rodded   = Core([[assembly, assembly]], crd_bank=[["A", "B"]],
+                    crd_specs=Core.CrdSpecs([material, equal_material], equal_material, 38.1, 960))
+    core     = rodded.overlay(geometry, offset, mask, PinMesh.OverlayPolicy(method="centroid", num_procs=2),
+                              {**overlay_material_cache, 999: deepcopy(material)})
     assert {id(material), id(equal_material)} <= {id(m) for m in core.materials}
+    assert core.crd_specs == rodded.crd_specs
