@@ -40,7 +40,7 @@ class Core():  # pylint: disable=too-many-public-methods
         (key: None for the `core` line, else the `assembly_map` row index)
     crd_bank : Optional[List[List[Optional[str]]]]
         2-D map of the control bank labels, the same shape as assembly_map
-        (None where there is no control rod)
+        (None where there is no control rod, and wherever there is no assembly)
     crd_specs : Optional[CrdSpecs]
         The control rod specifications
 
@@ -289,6 +289,10 @@ class Core():  # pylint: disable=too-many-public-methods
 
         assert crd_bank is None or (len(crd_bank) == self.ny and all(len(row) == self.nx for row in crd_bank)), \
             f"crd_bank shape = {[len(row) for row in crd_bank]}, expected the assembly_map shape"
+        assert crd_bank is None or all(label is None or assembly is not None
+                                       for labels, assemblies in zip(crd_bank, assembly_map)
+                                       for label, assembly in zip(labels, assemblies)), \
+            "crd_bank has a label where there is no assembly"
 
         self._assemblies = unique(assembly for row in self.assembly_map for assembly in row if assembly)
 
@@ -601,7 +605,8 @@ class Core():  # pylint: disable=too-many-public-methods
         assembly_map = [[assembly.get_axial_slice(start_pos, stop_pos) if assembly else None
                          for assembly in row] for row in self.assembly_map]
 
-        return Core(assembly_map, self.symmetry_opt, self.quarter_sym_opt)
+        return Core(assembly_map, self.symmetry_opt, self.quarter_sym_opt,
+                    crd_bank=self.crd_bank, crd_specs=self.crd_specs)
 
 
     def with_height(self, height: float) -> Core:
@@ -621,7 +626,8 @@ class Core():  # pylint: disable=too-many-public-methods
         assert self.nz == 1, f"nz = {self.nz}, Core must be strictly 2D"
 
         return Core([[assembly.with_height(height) if assembly else None
-                      for assembly in row] for row in self.assembly_map])
+                      for assembly in row] for row in self.assembly_map],
+                    crd_bank=self.crd_bank, crd_specs=self.crd_specs)
 
 
     OverlayMask = Dict[Assembly, Optional[Assembly.OverlayMask]]
@@ -695,8 +701,15 @@ class Core():  # pylint: disable=too-many-public-methods
         for (_, _, _, i, j), overlaid in zip(assembly_work, overlaid_assemblies):
             new_assembly_map[i][j] = overlaid
 
-        share = {material: material for material in material_cache.values()}
-        return Core(new_assembly_map).with_shared_materials(share, keep=self.materials)
+        share     = {material: material for material in material_cache.values()}
+        crd_specs = self.crd_specs
+        if crd_specs:
+            crd_specs = replace(crd_specs,
+                                control_materials = [share.setdefault(material, material)
+                                                     for material in crd_specs.control_materials],
+                                swap_material     = share.setdefault(crd_specs.swap_material, crd_specs.swap_material))
+        return Core(new_assembly_map, crd_bank=self.crd_bank, crd_specs=crd_specs) \
+                   .with_shared_materials(share, keep=self.materials)
 
     @staticmethod
     def _process_assembly_chunk(assembly_chunk, geometry, child_policy, material_cache):
