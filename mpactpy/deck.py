@@ -115,24 +115,25 @@ def split_deck(text: str) -> List[Block]:
             if bang:
                 leading.append(comment)
             continue
-        inline = comment if bang else None
-        if not content[0].isspace():
+        is_block = not content[0].isspace()
+        if is_block and blocks:
+            blocks[-1].trailing, leading = leading, []
+        line    = Line(number, tokens, Comments(leading, comment if bang else None))
+        leading = []
+        if is_block:
             assert len(tokens) == 1 or tokens[0].upper() == "CASEID", \
                 f"line {number}: text after block name {tokens[0]}"
-            if blocks:
-                blocks[-1].trailing, leading = leading, []
-            blocks.append(Block(Line(number, tokens, Comments(leading, inline))))
+            blocks.append(Block(line))
+            continue
+        assert blocks, f"line {number}: input before the first block"
+        assert blocks[-1].name.upper() != "CASEID", f"line {number}: CASEID has no inputs"
+        if _starts_card(blocks[-1].name, tokens[0]):
+            if tokens[0].lower() == "file":
+                raise NotImplementedError(f"line {number}: the file input is not supported")
+            blocks[-1].cards.append(Card([line]))
         else:
-            assert blocks, f"line {number}: input before the first block"
-            line = Line(number, tokens, Comments(leading, inline))
-            if _starts_card(blocks[-1].name, tokens[0]):
-                if tokens[0].lower() == "file":
-                    raise NotImplementedError(f"line {number}: the file input is not supported")
-                blocks[-1].cards.append(Card([line]))
-            else:
-                assert blocks[-1].cards, f"line {number}: expected a {blocks[-1].name} input, found {tokens[0]}"
-                blocks[-1].cards[-1].lines.append(line)
-        leading = []
+            assert blocks[-1].cards, f"line {number}: expected a {blocks[-1].name} input, found {tokens[0]}"
+            blocks[-1].cards[-1].lines.append(line)
     if blocks:
         blocks[-1].trailing = leading
     return blocks
