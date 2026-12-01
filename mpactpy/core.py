@@ -292,7 +292,7 @@ class Core():  # pylint: disable=too-many-public-methods
         assert crd_bank is None or all(label is None or assembly is not None
                                        for labels, assemblies in zip(crd_bank, assembly_map)
                                        for label, assembly in zip(labels, assemblies)), \
-            "crd_bank has a label where there is no assembly"
+            f"crd_bank = {crd_bank}, expected None wherever assembly_map has no assembly"
 
         self._assemblies = unique(assembly for row in self.assembly_map for assembly in row if assembly)
 

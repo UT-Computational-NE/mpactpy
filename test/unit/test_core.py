@@ -331,10 +331,12 @@ def test_module_overlay(openmc_core, template_core, template_assembly, template_
     expected_core = overlay_core
     assert core == expected_core
 
-    fuel, moderator = overlay_material_cache.values()
-    rodded = Core(template_core.assembly_map, crd_bank=[[None, "A", None], ["A", None, "A"], [None, "A", None]],
-                  crd_specs=Core.CrdSpecs([deepcopy(fuel)], deepcopy(moderator), 38.1, 960, "top"))
-    core   = rodded.overlay(geometry, offset, include_only, overlay_policy, overlay_material_cache)
+    old_fuel, old_moderator = overlay_material_cache.values()
+    material_cache          = deepcopy(overlay_material_cache)
+    fuel, moderator         = material_cache.values()
+    rodded = Core(overlay_core.assembly_map, crd_bank=[[None, "A", None], ["A", None, "A"], [None, "A", None]],
+                  crd_specs=Core.CrdSpecs([old_fuel], old_moderator, 38.1, 960, "top"))
+    core   = rodded.overlay(geometry, offset, overlay_policy=overlay_policy, material_cache=material_cache)
     assert core.crd_bank  == rodded.crd_bank
     assert core.crd_specs == Core.CrdSpecs([fuel], moderator, 38.1, 960, "top")
 
