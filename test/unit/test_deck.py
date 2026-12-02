@@ -1,7 +1,7 @@
 import pytest
 
 from mpactpy import Comments
-from mpactpy.deck import split_deck, expand_repeats, to_float
+from mpactpy.deck import split_deck
 
 
 DECK = """\
@@ -75,20 +75,3 @@ def test_split_deck_errors():
         split_deck("CASEID test\nGEOM\n  not_in_manual 1\n")
     with pytest.raises(NotImplementedError, match="^line 3:"):
         split_deck("CASEID test\nGEOM\n  FILE geom.inp\n")
-
-def test_expand_repeats():
-    assert expand_repeats(["1", "3*32", "2*T", "-"], 4) == ["1", "32", "32", "32", "T", "T", "-"]
-
-    with pytest.raises(AssertionError, match="^line 4:"):
-        expand_repeats(["1.5*32"], 4)
-    with pytest.raises(AssertionError, match="^line 4:"):
-        expand_repeats(["3*"], 4)
-
-def test_to_float():
-    tokens = ["1", "1.", "1.0", "1.0e-0", "1.0e0", "1.0e+00", "1.0E+0", "1.0E+000", "1.0d0"]
-    assert [to_float(token, 4) for token in tokens] == [1.0] * len(tokens)
-    assert to_float("-2.5D-3", 4) == -2.5E-3
-    assert to_float(".5", 4) == 0.5
-
-    with pytest.raises(AssertionError, match="^line 4:"):
-        to_float("inf", 4)

@@ -139,54 +139,6 @@ def split_deck(text: str) -> List[Block]:
     return blocks
 
 
-def expand_repeats(tokens: List[str], number: int) -> List[str]:
-    """ Function for expanding the repeated tokens of an input line (e.g. 3*4 is 4 4 4)
-
-    Parameters
-    ----------
-    tokens : List[str]
-        The tokens of the line
-    number : int
-        The line number, for error messages
-
-    Returns
-    -------
-    List[str]
-        The tokens with each r*n token replaced by r copies of n
-    """
-
-    expanded = []
-    for token in tokens:
-        if "*" not in token:
-            expanded.append(token)
-            continue
-        match = re.fullmatch(r"(\d+)\*([^*]+)", token)
-        assert match, f"line {number}: token = {token}, expected r*n with an integer r"
-        expanded += [match.group(2)] * int(match.group(1))
-    return expanded
-
-
-def to_float(token: str, number: int) -> float:
-    """ Function for reading a floating point number, including Fortran-style exponents (e.g. 1.0d0)
-
-    Parameters
-    ----------
-    token : str
-        The token to read
-    number : int
-        The line number, for error messages
-
-    Returns
-    -------
-    float
-        The value of the token
-    """
-
-    assert re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?", token), \
-        f"line {number}: token = {token}, expected a floating point number"
-    return float(token.replace("d", "e").replace("D", "e"))
-
-
 def _starts_card(block_name: str, token: str) -> bool:
     keywords = BLOCK_KEYWORDS.get(block_name.upper())
     return token[0].isalpha() if keywords is None else token.lower() in keywords

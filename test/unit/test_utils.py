@@ -5,10 +5,12 @@ from mpactpy.utils import (
     equal_arc_length_ndivs,
     equal_thickness_ndivs,
     equal_thickness_regions,
+    expand_repeats,
     list_to_str,
     num_to_str,
     relative_round,
     subdivide_ring,
+    to_float,
 )
 
 
@@ -107,3 +109,22 @@ def test_equal_arc_length_ndivs():
 
     with pytest.raises(AssertionError):
         equal_arc_length_ndivs([1.0, -1.0], 1.0)
+
+
+def test_expand_repeats():
+    assert expand_repeats(["1", "3*32", "2*T", "-"], 4) == ["1", "32", "32", "32", "T", "T", "-"]
+
+    with pytest.raises(AssertionError, match="^line 4:"):
+        expand_repeats(["1.5*32"], 4)
+    with pytest.raises(AssertionError, match="^line 4:"):
+        expand_repeats(["3*"], 4)
+
+
+def test_to_float():
+    tokens = ["1", "1.", "1.0", "1.0e-0", "1.0e0", "1.0e+00", "1.0E+0", "1.0E+000", "1.0d0"]
+    assert [to_float(token, 4) for token in tokens] == [1.0] * len(tokens)
+    assert to_float("-2.5D-3", 4) == -2.5E-3
+    assert to_float(".5", 4) == 0.5
+
+    with pytest.raises(AssertionError, match="^line 4:"):
+        to_float("inf", 4)
