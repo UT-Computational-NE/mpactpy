@@ -1,6 +1,14 @@
 from __future__ import annotations
-from typing import Dict, List, Tuple, Any, Optional
+from typing import Dict, List, Tuple, Any, Optional, Union
 from dataclasses import dataclass
+from math import isclose
+import re
+from mpactpy.utils import relative_round, ROUNDING_RELATIVE_TOLERANCE as TOL
+
+Token = Union[float, str]
+
+NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?")
+REPEAT = re.compile(r"(\d+)\*(\S+)")
 
 
 class KeyValueBlock():
@@ -15,6 +23,10 @@ class KeyValueBlock():
     Card values are stored as the raw argument text and are not validated, leaving
     validation to MPACT itself.  Keyword look-ups are not case sensitive, but keywords
     are written as they were originally given.
+
+    Equality compares card values token by token, with MPACT's `r*n` repeats expanded.
+    Numeric tokens (including Fortran-style exponents such as `1.0d0`) are compared
+    within MPACTPy's tolerance, and all other tokens exactly.
 
     Comments describe the value on their line, so setting a card to a different value
     drops its comment unless a new comment is given or the comment is explicitly kept.
@@ -72,8 +84,12 @@ class KeyValueBlock():
     def __eq__(self, other: Any) -> bool:
         if self is other:
             return True
-        return (isinstance(other, KeyValueBlock) and
-                self.snapshot() == other.snapshot()
+        if not (isinstance(other, KeyValueBlock) and self.name.lower() == other.name.lower()):
+            return False
+        cards, other_cards = self._cards(), other._cards()
+        return (len(cards) == len(other_cards) and
+                all(keyword == other_keyword and self._tokens_match(tokens, other_tokens)
+                    for (keyword, tokens), (other_keyword, other_tokens) in zip(cards, other_cards))
                )
 
     def __hash__(self) -> int:
@@ -134,22 +150,25 @@ class KeyValueBlock():
 
         return [entry.value for entry in self.entries if self._matches(entry, keyword)]
 
-    def snapshot(self) -> Tuple[str, Tuple[Tuple[str, str], ...]]:
+    def snapshot(self) -> Tuple[str, Tuple[Tuple[str, Tuple[Token, ...]], ...]]:
         """ Method for getting an immutable snapshot of the block's contents
 
         The snapshot contains only what equality compares: the block name and the
-        card keywords (both lower case, as MPACT is not case sensitive) and values.
-        Comments and comment-only lines are left out.  Later changes to the block do
-        not change a snapshot that has already been taken.
+        card keywords (both lower case, as MPACT is not case sensitive) and value tokens,
+        with numeric tokens rounded using `relative_round()`.  Comments and comment-only
+        lines are left out.  Later changes to the block do not change a snapshot that
+        has already been taken.
 
         Returns
         -------
-        Tuple[str, Tuple[Tuple[str, str], ...]]
-            The block name and the (keyword, value) pairs of its cards, in order
+        Tuple[str, Tuple[Tuple[str, Tuple[Token, ...]], ...]]
+            The block name and the (keyword, value tokens) pairs of its cards, in order
         """
 
         return (self.name.lower(),
-                tuple((entry.keyword.lower(), entry.value) for entry in self.entries if entry.keyword is not None))
+                tuple((keyword, tuple(relative_round(token, TOL) if isinstance(token, float) else token
+                                      for token in tokens))
+                      for keyword, tokens in self._cards()))
 
     def set(self,
             keyword:      str,
@@ -257,6 +276,28 @@ class KeyValueBlock():
                 line += f" !{entry.comment}"
             string += prefix + line + "\n"
         return string
+
+    def _cards(self) -> List[Tuple[str, Tuple[Token, ...]]]:
+        return [(entry.keyword.lower(), self._tokens(entry.value)) for entry in self.entries if entry.keyword is not None]
+
+    @staticmethod
+    def _tokens(value: str) -> Tuple[Token, ...]:
+        tokens = []
+        for token in value.split():
+            repeat       = REPEAT.fullmatch(token)
+            count, token = (int(repeat[1]), repeat[2]) if repeat else (1, token)
+            if NUMBER.fullmatch(token):
+                token = float(token.replace("d", "e").replace("D", "e"))
+            tokens.extend([token] * count)
+        return tuple(tokens)
+
+    @staticmethod
+    def _tokens_match(tokens: Tuple[Token, ...], other_tokens: Tuple[Token, ...]) -> bool:
+        return (len(tokens) == len(other_tokens) and
+                all(isclose(token, other, rel_tol=TOL) if isinstance(token, float) and isinstance(other, float)
+                    else token == other
+                    for token, other in zip(tokens, other_tokens))
+               )
 
     def _find(self, keyword: str) -> Optional[Entry]:
         return next((entry for entry in self.entries if self._matches(entry, keyword)), None)
