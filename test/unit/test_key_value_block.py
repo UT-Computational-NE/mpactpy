@@ -45,7 +45,10 @@ def test_key_value_block_equality(key_value_block, equal_key_value_block, unequa
     def state(cards):
         return KeyValueBlock.from_dict("STATE", cards)
 
-    assert all(state({"power": "100.0"}) == state({"power": power}) for power in ("100", "1.0e2", "1.0d2", "100.0001"))
+    assert state({"power": "100.0"}) == state({"power": "100"})
+    assert state({"power": "100.0"}) == state({"power": "1.0e2"})
+    assert state({"power": "100.0"}) == state({"power": "1.0D2"})
+    assert state({"power": "100.0"}) == state({"power": "100.0001"})
     assert state({"power": "100.0"}) != state({"power": "100.1"})
     assert state({"deplete": "DAYS 3*1.0"}) == state({"deplete": "DAYS 1.0 1.0 1.0"})
     assert state({"deplete": "DAYS 3*1.0"}) != state({"deplete": "DAYS 1.0 1.0"})
