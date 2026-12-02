@@ -52,6 +52,7 @@ def test_key_value_block_equality(key_value_block, equal_key_value_block, unequa
     assert state({"power": "100.0"}) != state({"power": "100.1"})
     assert state({"deplete": "DAYS 3*1.0"}) == state({"deplete": "DAYS 1.0 1.0 1.0"})
     assert state({"deplete": "DAYS 3*1.0"}) != state({"deplete": "DAYS 1.0 1.0"})
+    assert state({"power": "-.5 12*1"}) == state({"power": "-0.5" + " 1" * 12})
     assert state({"restart_write": "restart.h5 EOC"}) != state({"restart_write": "Restart.h5 EOC"})
     assert state({"restart_write": "restart.h5 EOC"}) != state({"restart_write": "restart.h5 eoc"})
     assert state({"power": "1e2"}) != state({"power": "1e2 MW"})
