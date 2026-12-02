@@ -119,6 +119,8 @@ def test_core_initialization(core, assembly, material, equal_material):
         Core([[assembly, assembly]], crd_bank=[["A"]])
     with pytest.raises(AssertionError):
         Core([[assembly, assembly]], crd_bank=[["A", None], [None, None]])
+    with pytest.raises(AssertionError):
+        Core([[assembly, None]], crd_bank=[[None, "A"]])
     with pytest.raises(FrozenInstanceError):
         crd_specs.travel_distance = 0.
 
@@ -241,7 +243,7 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     assert core.write_to_string(assembly_mpact_ids={assembly: 1}).endswith("crd_bank\n  -\n")
     assert core.crd_specs.write_to_string("", {id(material): 1}) == "crd_specs 1 / 1 / 38.1 960\n"
 
-def test_core_get_axial_slice(core):
+def test_core_get_axial_slice(core, material):
     core_slice = core.get_axial_slice(0.5, 1.5)
     pin_slice  = core_slice.pins[-1]
 
@@ -249,6 +251,13 @@ def test_core_get_axial_slice(core):
     assert pin_slice.pinmesh.regions_inside_bounds == [0, 1, 2, 4, 5, 6]
     assert isclose(core_slice.height, 1.0)
     assert_allclose(pin_slice.pinmesh.zvals, [0.5, 1.0])
+
+    crd_specs  = Core.CrdSpecs([material], material, 38.1, 960, "top")
+    core       = Core(core.assembly_map, crd_bank=[[None, "A", None], ["A", None, "A"], [None, "A", None]],
+                      crd_specs=crd_specs)
+    core_slice = core.get_axial_slice(0.5, 1.5)
+    assert core_slice.crd_bank  == core.crd_bank
+    assert core_slice.crd_specs is crd_specs
 
 def test_core_axial_mesh_unionization(material):
 
@@ -283,9 +292,16 @@ def test_core_axial_mesh_unionization(material):
     assert core.assemblies[0].comments == {}
     assert core.comments == {None: Comments(inline="TRIGA")}
 
-def test_core_with_height(core, core_2D):
+def test_core_with_height(core, core_2D, material):
     new_core = core_2D.with_height(3.0)
     assert isclose(new_core.height, 3.0)
+
+    crd_specs = Core.CrdSpecs([material], material, 38.1, 960, "top")
+    rodded    = Core(core_2D.assembly_map, crd_bank=[[None, "A", None], ["A", None, "A"], [None, "A", None]],
+                     crd_specs=crd_specs)
+    new_core  = rodded.with_height(3.0)
+    assert new_core.crd_bank  == rodded.crd_bank
+    assert new_core.crd_specs is crd_specs
 
     with pytest.raises(AssertionError, match=f"nz = {core.nz}, Core must be strictly 2D"):
         new_core = core.with_height(3.0)
@@ -305,11 +321,23 @@ def test_module_overlay(openmc_core, template_core, template_assembly, template_
     expected_core = overlay_core
     assert core == expected_core
 
+    old_fuel, old_moderator = overlay_material_cache.values()
+    material_cache          = deepcopy(overlay_material_cache)
+    fuel, moderator         = material_cache.values()
+    rodded = Core(overlay_core.assembly_map, crd_bank=[[None, "A", None], ["A", None, "A"], [None, "A", None]],
+                  crd_specs=Core.CrdSpecs([old_fuel], old_moderator, 38.1, 960, "top"))
+    core   = rodded.overlay(geometry, offset, overlay_policy=overlay_policy, material_cache=material_cache)
+    assert core.crd_bank  == rodded.crd_bank
+    assert core.crd_specs == Core.CrdSpecs([fuel], moderator, 38.1, 960, "top")
+
     pins     = [Pin(template_pin.pinmesh, [m] * 9 + template_pin.materials[9:]) for m in [material, equal_material]]
     module   = Module(1, [pins, pins])
     lattice  = Lattice([[module, module], [module, module]])
     assembly = Assembly([lattice, lattice, lattice, lattice])
     mask     = {assembly: {lattice: {module: {pin: pin_mask for pin in pins}}}}
-    core     = Core([[assembly, assembly]]).overlay(geometry, offset, mask, PinMesh.OverlayPolicy(method="centroid", num_procs=2),
-                                                    overlay_material_cache)
+    rodded   = Core([[assembly, assembly]], crd_bank=[["A", "B"]],
+                    crd_specs=Core.CrdSpecs([material, equal_material], equal_material, 38.1, 960))
+    core     = rodded.overlay(geometry, offset, mask, PinMesh.OverlayPolicy(method="centroid", num_procs=2),
+                              {**overlay_material_cache, 999: deepcopy(material)})
     assert {id(material), id(equal_material)} <= {id(m) for m in core.materials}
+    assert core.crd_specs == rodded.crd_specs
