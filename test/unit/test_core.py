@@ -225,7 +225,7 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
                 crd_bank  = [[None, None, None, None ],
                              [None, "A",  None, "ABC"],
                              [None, None, None, None ]],
-                crd_specs = Core.CrdSpecs([unequal_material, material], material, 38.1, 960, "top"))
+                crd_specs = Core.CrdSpecs([unequal_material, material, material], material, 38.1, 960, "top"))
 
     output = core.write_to_string(prefix="  ",
                                   assembly_mpact_ids={assembly: 3})
@@ -237,7 +237,7 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
                       "        -\n"
     assert output == expected_output
     output = core.crd_specs.write_to_string(prefix="  ", material_mpact_ids={id(material): 7, id(unequal_material): 8})
-    assert output == "  crd_specs 8 7 / 7 / 38.1 960 / top\n"
+    assert output == "  crd_specs 8 2*7 / 7 / 38.1 960 / top\n"
 
     core = Core([[assembly]], crd_bank=[[None]], crd_specs=Core.CrdSpecs([material], material, 38.1, 960))
     assert core.write_to_string(assembly_mpact_ids={assembly: 1}).endswith("crd_bank\n  -\n")

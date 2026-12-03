@@ -141,7 +141,8 @@ class Pin():
         pin_id     = 1 if pin_mpact_ids     is None else pin_mpact_ids[self]
 
         materials = [material_mpact_ids[id(self.materials[i])] for i in self.pinmesh.regions_inside_bounds]
-        return write_line(prefix, f"pin {pin_id} {pinmesh_id} / {list_to_str(materials, compress=True)}", self.comments.get(None))
+        string    = f"pin {pin_id} {pinmesh_id} / {list_to_str(materials, compress=True)}"
+        return write_line(prefix, string, self.comments.get(None))
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Union[Pin, None]:
         """ Method for creating a new Pin from an axial slice of this Pin
