@@ -2,6 +2,9 @@ from __future__ import annotations
 from typing import Dict, List, Tuple, Any, Optional
 from dataclasses import dataclass
 
+from mpactpy.comments import Comments
+from mpactpy.deck import Block
+
 
 class KeyValueBlock():
     """ An ordered collection of the input cards of an MPACT key/value block
@@ -117,6 +120,40 @@ class KeyValueBlock():
         for keyword, value in cards.items():
             block.add(keyword, value)
         return block
+
+    @staticmethod
+    def read_from_block(block: Block) -> KeyValueBlock:
+        """ Method for reading a key/value block from a block of an MPACT input deck
+
+        The comments of the block name line become comment-only lines at the top of the
+        block.  A card that runs onto more lines is joined into one value, and the comments
+        of its continuation lines become comment-only lines before the card.
+
+        Parameters
+        ----------
+        block : Block
+            The block, as split by split_deck
+
+        Returns
+        -------
+        KeyValueBlock
+            The key/value block, with its cards and comments in order
+        """
+
+        key_value_block = KeyValueBlock(block.name)
+        comments        = KeyValueBlock._comment_lines(block.line.comments)
+        for card in block.cards:
+            comments += card.lines[0].comments.leading
+            for line in card.lines[1:]:
+                comments += KeyValueBlock._comment_lines(line.comments)
+            for text in comments:
+                key_value_block.add_comment(text)
+            comments = []
+            tokens   = [token for line in card.lines for token in line.tokens]
+            key_value_block.add(tokens[0], " ".join(tokens[1:]), card.lines[0].comments.inline)
+        for text in comments + block.trailing:
+            key_value_block.add_comment(text)
+        return key_value_block
 
     def get_all(self, keyword: str) -> List[str]:
         """ Method for getting the values of every card with a given keyword
@@ -264,6 +301,10 @@ class KeyValueBlock():
     @staticmethod
     def _matches(entry: Entry, keyword: str) -> bool:
         return entry.keyword is not None and entry.keyword.lower() == keyword.lower()
+
+    @staticmethod
+    def _comment_lines(comments: Comments) -> List[str]:
+        return comments.leading + ([] if comments.inline is None else [comments.inline])
 
     @staticmethod
     def _check_card(keyword: str, value: str, comment: Optional[str]) -> None:

@@ -1,6 +1,7 @@
 import pytest
 
 from mpactpy import KeyValueBlock
+from mpactpy.deck import split_deck
 
 
 @pytest.fixture
@@ -149,6 +150,47 @@ def test_key_value_block_from_dict():
                       "  power 0.0\n" + \
                       "  deplete DAYS 0.0\n"
     assert block.write_to_string(prefix="  ") == expected_output
+
+def test_key_value_block_read_from_block(key_value_block):
+    deck = """\
+! State header
+STATE ! hot full power
+  ! power in %
+  power 100.0 ! full
+  deplete DAYS 0.0 1.0
+  ! more steps
+    2.0 3.0 ! days
+STATE
+  power 50.0
+  ! end of states
+OPTION
+  param MOC_KERNEL SIK 2
+  Bound_Cond 1 1 1 1 1 1
+  param SHIELD_MOC_KERNEL SIK 2
+TRANS ! no cards
+  ! end of deck
+"""
+    blocks = [KeyValueBlock.read_from_block(block) for block in split_deck(deck)]
+    assert [block.name for block in blocks] == ["STATE", "STATE", "OPTION", "TRANS"]
+    assert blocks[0].entries == [KeyValueBlock.Entry(None,      " State header"),
+                                 KeyValueBlock.Entry(None,      " hot full power"),
+                                 KeyValueBlock.Entry(None,      " power in %"),
+                                 KeyValueBlock.Entry("power",   "100.0", " full"),
+                                 KeyValueBlock.Entry(None,      " more steps"),
+                                 KeyValueBlock.Entry(None,      " days"),
+                                 KeyValueBlock.Entry("deplete", "DAYS 0.0 1.0 2.0 3.0")]
+    assert blocks[1].entries == [KeyValueBlock.Entry("power", "50.0"),
+                                 KeyValueBlock.Entry(None,    " end of states")]
+    assert blocks[2].entries == [KeyValueBlock.Entry("param",      "MOC_KERNEL SIK 2"),
+                                 KeyValueBlock.Entry("Bound_Cond", "1 1 1 1 1 1"),
+                                 KeyValueBlock.Entry("param",      "SHIELD_MOC_KERNEL SIK 2")]
+    assert blocks[3].entries == [KeyValueBlock.Entry(None, " no cards"),
+                                 KeyValueBlock.Entry(None, " end of deck")]
+
+    key_value_block.add_comment(" last line")
+    block = KeyValueBlock.read_from_block(split_deck(key_value_block.write_to_string())[0])
+    assert block.name    == key_value_block.name
+    assert block.entries == key_value_block.entries
 
 def test_key_value_block_invalid_input(key_value_block):
     with pytest.raises(AssertionError):

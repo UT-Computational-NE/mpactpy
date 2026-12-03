@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import List
+from typing import List, Optional, Tuple
 from dataclasses import dataclass, field
 import re
 
@@ -137,6 +137,29 @@ def split_deck(text: str) -> List[Block]:
     if blocks:
         blocks[-1].trailing = leading
     return blocks
+
+
+def read_caseid(block: Block) -> Tuple[str, Optional[str]]:
+    """ Function for reading the case name and description of a CASEID block
+
+    Parameters
+    ----------
+    block : Block
+        The CASEID block, as split by split_deck
+
+    Returns
+    -------
+    Tuple[str, Optional[str]]
+        The case name and the description (None if there is none), without their
+        surrounding double quotes
+    """
+
+    tokens = block.line.tokens
+    assert block.name.upper() == "CASEID", f"line {block.line.number}: expected CASEID, found {block.name}"
+    assert 2 <= len(tokens) <= 3, \
+        f"line {block.line.number}: CASEID takes a case name and an optional description, found {tokens[1:]}"
+    values = [token[1:-1] if token[0] == token[-1] == '"' else token for token in tokens[1:]]
+    return values[0], values[1] if len(values) == 2 else None
 
 
 def _starts_card(block_name: str, token: str) -> bool:
