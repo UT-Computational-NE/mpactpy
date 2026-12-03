@@ -77,8 +77,8 @@ def test_split_deck_errors():
         split_deck("CASEID test\nGEOM\n  FILE geom.inp\n")
 
 def test_read_caseid():
-    assert read_caseid(split_deck(DECK)[0]) == ("test", '"a')
     assert read_caseid(split_deck("CASEID test\n")[0]) == ("test", None)
+    assert read_caseid(split_deck('CASEID test ""\n')[0]) == ("test", "")
     assert read_caseid(split_deck('CASEID "my case" "a description"\n')[0]) == ("my case", "a description")
 
     with pytest.raises(AssertionError, match="^line 1:"):
@@ -87,3 +87,6 @@ def test_read_caseid():
         read_caseid(split_deck('\nCASEID my case "a description"\n')[0])
     with pytest.raises(AssertionError, match="^line 1: expected CASEID"):
         read_caseid(split_deck("STATE\n")[0])
+    for line in ['CASEID test "a!b"', 'CASEID test a"', 'CASEID "']:
+        with pytest.raises(AssertionError, match="^line 1: stray quote"):
+            read_caseid(split_deck(line + "\n")[0])

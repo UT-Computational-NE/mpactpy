@@ -167,11 +167,13 @@ OPTION
   param MOC_KERNEL SIK 2
   Bound_Cond 1 1 1 1 1 1
   param SHIELD_MOC_KERNEL SIK 2
+XSEC
+  xslib ORNL mpact51g_71_4.3m2_03262018.fmt
 TRANS ! no cards
   ! end of deck
 """
     blocks = [KeyValueBlock.read_from_block(block) for block in split_deck(deck)]
-    assert [block.name for block in blocks] == ["STATE", "STATE", "OPTION", "TRANS"]
+    assert [block.name for block in blocks] == ["STATE", "STATE", "OPTION", "XSEC", "TRANS"]
     assert blocks[0].entries == [KeyValueBlock.Entry(None,      " State header"),
                                  KeyValueBlock.Entry(None,      " hot full power"),
                                  KeyValueBlock.Entry(None,      " power in %"),
@@ -184,7 +186,8 @@ TRANS ! no cards
     assert blocks[2].entries == [KeyValueBlock.Entry("param",      "MOC_KERNEL SIK 2"),
                                  KeyValueBlock.Entry("Bound_Cond", "1 1 1 1 1 1"),
                                  KeyValueBlock.Entry("param",      "SHIELD_MOC_KERNEL SIK 2")]
-    assert blocks[3].entries == [KeyValueBlock.Entry(None, " no cards"),
+    assert blocks[3].entries == [KeyValueBlock.Entry("xslib", "ORNL mpact51g_71_4.3m2_03262018.fmt")]
+    assert blocks[4].entries == [KeyValueBlock.Entry(None, " no cards"),
                                  KeyValueBlock.Entry(None, " end of deck")]
 
     key_value_block.add_comment(" last line")

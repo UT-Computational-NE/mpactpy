@@ -141,17 +141,17 @@ class KeyValueBlock():
         """
 
         key_value_block = KeyValueBlock(block.name)
-        comments        = KeyValueBlock._comment_lines(block.line.comments)
+        pending         = KeyValueBlock._comment_lines(block.line.comments)
         for card in block.cards:
-            comments += card.lines[0].comments.leading
+            pending += card.lines[0].comments.leading
             for line in card.lines[1:]:
-                comments += KeyValueBlock._comment_lines(line.comments)
-            for text in comments:
+                pending += KeyValueBlock._comment_lines(line.comments)
+            for text in pending:
                 key_value_block.add_comment(text)
-            comments = []
-            tokens   = [token for line in card.lines for token in line.tokens]
+            pending = []
+            tokens  = [token for line in card.lines for token in line.tokens]
             key_value_block.add(tokens[0], " ".join(tokens[1:]), card.lines[0].comments.inline)
-        for text in comments + block.trailing:
+        for text in pending + block.trailing:
             key_value_block.add_comment(text)
         return key_value_block
 

@@ -154,11 +154,14 @@ def read_caseid(block: Block) -> Tuple[str, Optional[str]]:
         surrounding double quotes
     """
 
-    tokens = block.line.tokens
-    assert block.name.upper() == "CASEID", f"line {block.line.number}: expected CASEID, found {block.name}"
-    assert 2 <= len(tokens) <= 3, \
-        f"line {block.line.number}: CASEID takes a case name and an optional description, found {tokens[1:]}"
-    values = [token[1:-1] if token[0] == token[-1] == '"' else token for token in tokens[1:]]
+    number, tokens = block.line.number, block.line.tokens
+    assert block.name.upper() == "CASEID", f"line {number}: expected CASEID, found {block.name}"
+    assert 2 <= len(tokens) <= 3, f"line {number}: found {tokens[1:]}, expected a case name and description"
+    values = []
+    for token in tokens[1:]:
+        value = token[1:-1] if len(token) > 1 and token[0] == token[-1] == '"' else token
+        assert '"' not in value, f"line {number}: stray quote in {token}"
+        values.append(value)
     return values[0], values[1] if len(values) == 2 else None
 
 
