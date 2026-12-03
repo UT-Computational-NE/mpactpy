@@ -305,6 +305,9 @@ def test_general_cylindrical_pinmesh_write_to_string(general_cylindrical_pinmesh
     expected_output = "  pinmesh 42 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 4*8 / 3*5\n"
     assert output == expected_output
 
+    pinmesh = GeneralCylindricalPinMesh([0.5, 1.0], -1.0, 0.0, 0.0, 1.0, [1.0], [1, 1], [8, 8, 8], [1])
+    assert pinmesh.write_to_string() == "pinmesh 1 gcyl 0.5 1.0 / -1.0 0.0 0.0 1.0 / 1.0 / 2*1 / 3*8 / 1\n"
+
     comments = {None: Comments(["PINMESH  ID  TYPE"], "fuel")}
     pinmesh  = GeneralCylindricalPinMesh([0.5, 1.0, 1.5], -1.0, 1.0, -1.0, 1.0, [1.0, 2.0, 3.0],
                                          [1, 2, 2], [8, 8, 8, 8, 8, 8], [5, 5, 5], comments)

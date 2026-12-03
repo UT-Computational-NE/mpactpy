@@ -267,7 +267,7 @@ def list_to_str(input_list:   List[Union[float, int]],
                 print_length: int = None,
                 rel_tol:      Optional[float] = ROUNDING_RELATIVE_TOLERANCE,
                 compress:     bool = False) -> str:
-    """ Converts a list of numerical values to an equally spaced string
+    """ Converts a list of numerical values to a space-separated string
 
     Parameters
     ----------
@@ -278,13 +278,15 @@ def list_to_str(input_list:   List[Union[float, int]],
     rel_tol : Optional[float]
         The relative tolerance for rounding floats. Use None for stored values.
     compress : bool
-        Whether to write each run of equal values as r*n
+        Whether to write each run of equal values as r*n (not with print_length)
 
     Returns
     -------
     str
         The list as a string
     """
+
+    assert not (compress and print_length), f"print_length = {print_length}, expected None with compress"
 
     tokens = [num_to_str(x, print_length, rel_tol) for x in input_list]
     return ' '.join(compress_repeats(tokens) if compress else tokens)

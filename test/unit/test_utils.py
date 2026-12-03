@@ -37,6 +37,9 @@ def test_list_to_str():
     assert list_to_str([1.88514677844989], rel_tol=1e-9) == "1.885146778"
     assert list_to_str(values, compress=True) == "2*0.0005"
 
+    with pytest.raises(AssertionError):
+        list_to_str(values, 8, compress=True)
+
 
 def test_num_to_str():
     assert num_to_str(0.000499999999998835) == num_to_str(0.000500000000030809)
