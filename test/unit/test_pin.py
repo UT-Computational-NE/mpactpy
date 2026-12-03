@@ -109,11 +109,11 @@ def test_pin_write_to_string(pin, pinmesh, material, equal_material):
                                  material_mpact_ids={id(material): 3},
                                  pinmesh_mpact_ids={pinmesh: 2},
                                  pin_mpact_ids={pin: 1})
-    expected_output = "  pin 1 2 / 3 3 3 3 3 3 3 3 3\n"
+    expected_output = "  pin 1 2 / 9*3\n"
     assert output == expected_output
 
     output = Pin(pinmesh, [equal_material] + pin.materials[1:]).write_to_string()
-    expected_output = "pin 1 1 / 0 1 1 1 1 1 1 1 1\n"
+    expected_output = "pin 1 1 / 0 8*1\n"
     assert output == expected_output
 
 
@@ -124,7 +124,7 @@ def test_pin_write_to_string(pin, pinmesh, material, equal_material):
                                            pinmesh_mpact_ids={pinmesh: 2},
                                            pin_mpact_ids={pin: 1})
     expected_output = ("  !PIN  ID  MESH / MATS\n"
-                       "  pin 1 2 / 3 3 3 3 3 3 3 3 3 !P00 fuel\n")
+                       "  pin 1 2 / 9*3 !P00 fuel\n")
     assert output == expected_output
 
     commented_pin.comments[0] = Comments()

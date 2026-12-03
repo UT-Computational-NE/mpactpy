@@ -140,7 +140,7 @@ def test_rectangular_pinmesh_hash(rectangular_pinmesh,
 
 def test_rectangular_pinmesh_write_to_string(rectangular_pinmesh):
     output = rectangular_pinmesh.write_to_string(prefix="  ", mpact_ids={rectangular_pinmesh: 42})
-    expected_output = "  pinmesh 42 rec 1.0 2.0 3.0 / 1.0 2.0 3.0 / 1.0 2.0 3.0 / 10 10 10 / 10 10 10 / 5 5 5\n"
+    expected_output = "  pinmesh 42 rec 1.0 2.0 3.0 / 1.0 2.0 3.0 / 1.0 2.0 3.0 / 3*10 / 3*10 / 3*5\n"
     assert output == expected_output
 
     comments = {None: Comments(["PINMESH  ID  TYPE"], "moderator")}
@@ -148,7 +148,7 @@ def test_rectangular_pinmesh_write_to_string(rectangular_pinmesh):
                                   [10, 10, 10], [10, 10, 10], [5, 5, 5], comments)
     output = pinmesh.write_to_string(prefix="  ", mpact_ids={rectangular_pinmesh: 42})
     expected_output = ("  !PINMESH  ID  TYPE\n"
-                       "  pinmesh 42 rec 1.0 2.0 3.0 / 1.0 2.0 3.0 / 1.0 2.0 3.0 / 10 10 10 / 10 10 10 / 5 5 5 !moderator\n")
+                       "  pinmesh 42 rec 1.0 2.0 3.0 / 1.0 2.0 3.0 / 1.0 2.0 3.0 / 3*10 / 3*10 / 3*5 !moderator\n")
     assert output == expected_output
 
     copied_pinmesh = copy(pinmesh)
@@ -302,7 +302,7 @@ def test_general_cylindrical_pinmesh_hash(general_cylindrical_pinmesh,
 
 def test_general_cylindrical_pinmesh_write_to_string(general_cylindrical_pinmesh):
     output = general_cylindrical_pinmesh.write_to_string(prefix="  ", mpact_ids={general_cylindrical_pinmesh: 42})
-    expected_output = "  pinmesh 42 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 8 8 8 8 / 5 5 5\n"
+    expected_output = "  pinmesh 42 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 4*8 / 3*5\n"
     assert output == expected_output
 
     comments = {None: Comments(["PINMESH  ID  TYPE"], "fuel")}
@@ -310,7 +310,7 @@ def test_general_cylindrical_pinmesh_write_to_string(general_cylindrical_pinmesh
                                          [1, 2, 2], [8, 8, 8, 8, 8, 8], [5, 5, 5], comments)
     output = pinmesh.write_to_string(prefix="  ", mpact_ids={general_cylindrical_pinmesh: 42})
     expected_output = ("  !PINMESH  ID  TYPE\n"
-                       "  pinmesh 42 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 8 8 8 8 / 5 5 5 !fuel\n")
+                       "  pinmesh 42 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 4*8 / 3*5 !fuel\n")
     assert output == expected_output
 
     pinmesh.comments[0] = Comments()

@@ -676,7 +676,8 @@ class RectangularPinMesh(PinMesh):
         mpact_id = 1 if mpact_ids is None else mpact_ids[self]
         string =  f"pinmesh {mpact_id} rec {list_to_str(self._xvals, rel_tol=None)} / " \
                +  f"{list_to_str(self._yvals, rel_tol=None)} / {list_to_str(self._zvals, rel_tol=None)} / " \
-               +  f"{list_to_str(self._ndivx)} / {list_to_str(self._ndivy)} / {list_to_str(self._ndivz)}"
+               +  f"{list_to_str(self._ndivx, compress=True)} / {list_to_str(self._ndivy, compress=True)} / " \
+               +  f"{list_to_str(self._ndivz, compress=True)}"
 
         return write_line(prefix, string, self.comments.get(None))
 
@@ -1066,8 +1067,8 @@ class GeneralCylindricalPinMesh(PinMesh):
         bounds = [self.xMin, self.xMax, self.yMin, self.yMax]
         string =  f"pinmesh {mpact_id} gcyl {list_to_str(self._r_inside_bounds, rel_tol=None)} / " \
                +  f"{list_to_str(bounds, rel_tol=None)} / " \
-               +  f"{list_to_str(self._zvals, rel_tol=None)} / {list_to_str(self._ndivr_inside_bounds)} / " \
-               +  f"{list_to_str(self._ndiva_inside_bounds)} / {list_to_str(self._ndivz)}"
+               +  f"{list_to_str(self._zvals, rel_tol=None)} / {list_to_str(self._ndivr_inside_bounds, compress=True)} / " \
+               +  f"{list_to_str(self._ndiva_inside_bounds, compress=True)} / {list_to_str(self._ndivz, compress=True)}"
 
         return write_line(prefix, string, self.comments.get(None))
 

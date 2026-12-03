@@ -2,6 +2,7 @@ from __future__ import annotations
 from typing import List, Union, TypeVar, Callable, Any, Literal, Optional, Sequence, Collection, Dict, TYPE_CHECKING
 from collections.abc import Hashable
 from decimal import Decimal, ROUND_HALF_UP
+from itertools import groupby
 import math
 from contextlib import contextmanager
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -264,7 +265,8 @@ def num_to_str(num:          Union[float, int],
 
 def list_to_str(input_list:   List[Union[float, int]],
                 print_length: int = None,
-                rel_tol:      Optional[float] = ROUNDING_RELATIVE_TOLERANCE) -> str:
+                rel_tol:      Optional[float] = ROUNDING_RELATIVE_TOLERANCE,
+                compress:     bool = False) -> str:
     """ Converts a list of numerical values to an equally spaced string
 
     Parameters
@@ -275,6 +277,8 @@ def list_to_str(input_list:   List[Union[float, int]],
         The print spacing for the string
     rel_tol : Optional[float]
         The relative tolerance for rounding floats. Use None for stored values.
+    compress : bool
+        Whether to write each run of equal values as r*n
 
     Returns
     -------
@@ -282,7 +286,8 @@ def list_to_str(input_list:   List[Union[float, int]],
         The list as a string
     """
 
-    return ' '.join(num_to_str(x, print_length, rel_tol) for x in input_list)
+    tokens = [num_to_str(x, print_length, rel_tol) for x in input_list]
+    return ' '.join(compress_repeats(tokens) if compress else tokens)
 
 
 def expand_repeats(tokens: List[str], number: int) -> List[str]:
@@ -310,6 +315,27 @@ def expand_repeats(tokens: List[str], number: int) -> List[str]:
         assert match, f"line {number}: token = {token}, expected r*n with an integer r"
         expanded += [match.group(2)] * int(match.group(1))
     return expanded
+
+
+def compress_repeats(tokens: List[str]) -> List[str]:
+    """ Function for writing each run of repeated tokens as r*n (e.g. 4 4 4 is 3*4), the inverse of expand_repeats
+
+    Parameters
+    ----------
+    tokens : List[str]
+        The tokens of the line
+
+    Returns
+    -------
+    List[str]
+        The tokens with each run of r > 1 equal tokens n replaced by r*n
+    """
+
+    compressed = []
+    for token, run in groupby(tokens):
+        count = len(list(run))
+        compressed.append(token if count == 1 else f"{count}*{token}")
+    return compressed
 
 
 def to_float(token: str, number: int) -> float:
