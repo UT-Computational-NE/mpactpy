@@ -201,7 +201,7 @@ def test_key_value_block_invalid_input(key_value_block):
     with pytest.raises(AssertionError):
         key_value_block.add("rated power", "1.0")
     with pytest.raises(AssertionError):
-        key_value_block.add("!power", "1.0")
+        key_value_block.add("rated!power", "1.0")
     with pytest.raises(AssertionError):
         key_value_block.add("power", "1.0 !MW")
     with pytest.raises(AssertionError):

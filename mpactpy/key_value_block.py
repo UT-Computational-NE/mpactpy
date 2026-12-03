@@ -149,8 +149,7 @@ class KeyValueBlock():
             for text in pending:
                 key_value_block.add_comment(text)
             pending = []
-            tokens  = [token for line in card.lines for token in line.tokens]
-            key_value_block.add(tokens[0], " ".join(tokens[1:]), card.lines[0].comments.inline)
+            key_value_block.add(card.keyword, " ".join(card.tokens[1:]), card.lines[0].comments.inline)
         for text in pending + block.trailing:
             key_value_block.add_comment(text)
         return key_value_block
@@ -309,6 +308,6 @@ class KeyValueBlock():
     @staticmethod
     def _check_card(keyword: str, value: str, comment: Optional[str]) -> None:
         assert len(keyword) > 0 and not any(c.isspace() for c in keyword), f"keyword = {keyword}"
-        assert not keyword.startswith("!"), f"keyword = {keyword}"
+        assert "!" not in keyword, f"keyword = {keyword}"
         assert "\n" not in value and "!" not in value, f"value = {value}"
         assert comment is None or "\n" not in comment, f"comment = {comment}"
