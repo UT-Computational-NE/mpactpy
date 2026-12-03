@@ -312,6 +312,9 @@ def expand_repeats(tokens: List[str], number: int) -> List[str]:
     return expanded
 
 
+# A floating point number, including Fortran-style exponents (e.g. 1.0d0)
+FLOAT_PATTERN = r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?"
+
 def to_float(token: str, number: int) -> float:
     """ Function for reading a floating point number, including Fortran-style exponents (e.g. 1.0d0)
 
@@ -328,7 +331,7 @@ def to_float(token: str, number: int) -> float:
         The value of the token
     """
 
-    assert re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?", token), \
+    assert re.fullmatch(FLOAT_PATTERN, token), \
         f"line {number}: token = {token}, expected a floating point number"
     return float(token.replace("d", "e").replace("D", "e"))
 

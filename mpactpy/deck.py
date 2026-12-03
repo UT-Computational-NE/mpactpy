@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import re
 
 from mpactpy.comments import Comments
+from mpactpy.utils import FLOAT_PATTERN
 
 
 # The inputs of the GEOM block in the MPACT manual (§4.3)
@@ -141,4 +142,6 @@ def split_deck(text: str) -> List[Block]:
 
 def _starts_card(block_name: str, token: str) -> bool:
     keywords = BLOCK_KEYWORDS.get(block_name.upper())
-    return token[0].isalpha() if keywords is None else token.lower() in keywords
+    if keywords is None:
+        return not re.fullmatch(rf"(\d+\*)?{FLOAT_PATTERN}", token)
+    return token.lower() in keywords

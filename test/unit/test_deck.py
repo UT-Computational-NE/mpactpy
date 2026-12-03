@@ -22,6 +22,12 @@ geom
   crd_bank
     A -
     - A
+OPTION
+  conv_crit 1E-5 1E-4
+    -1.0
+    3*2.0
+  2d1d_relax smooth
+  -x 1
 STATE
   deplete DAYS 0.0 1.0
     2.0 3.0
@@ -35,7 +41,7 @@ NOT_A_BLOCK
 
 def test_split_deck():
     blocks = split_deck(DECK)
-    assert [block.name for block in blocks] == ["CASEID", "MATERIAL", "geom", "STATE"]
+    assert [block.name for block in blocks] == ["CASEID", "MATERIAL", "geom", "OPTION", "STATE"]
     assert blocks[0].line.tokens == ["CASEID", "test", '"a']
     assert blocks[0].line.comments == Comments([" Deck header"], 'b"')
     assert blocks[0].cards == []
@@ -57,7 +63,11 @@ def test_split_deck():
     assert [line.number for line in geom.cards[1].lines] == [12, 13, 14]
     assert [line.tokens for line in geom.cards[2].lines] == [["crd_bank"], ["A", "-"], ["-", "A"]]
 
-    state = blocks[3]
+    option = blocks[3]
+    assert [card.keyword for card in option.cards] == ["conv_crit", "2d1d_relax", "-x"]
+    assert [line.tokens for line in option.cards[0].lines] == [["conv_crit", "1E-5", "1E-4"], ["-1.0"], ["3*2.0"]]
+
+    state = blocks[4]
     assert [card.keyword for card in state.cards] == ["deplete", "not_in_manual", "T"]
     assert [line.tokens for line in state.cards[0].lines] == [["deplete", "DAYS", "0.0", "1.0"], ["2.0", "3.0"]]
     assert state.trailing == [" End of deck"]
