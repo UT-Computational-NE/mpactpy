@@ -185,9 +185,9 @@ class Core():  # pylint: disable=too-many-public-methods
             """
 
             materials = [material_mpact_ids[id(m)] for m in self.control_materials]
-            string = prefix + f"crd_specs {list_to_str(materials, compress=True)}" + \
-                              f" / {material_mpact_ids[id(self.swap_material)]}" + \
-                              f" / {num_to_str(self.travel_distance)} {self.max_steps}"
+            string    = prefix + f"crd_specs {list_to_str(materials, compress=True)}" + \
+                                 f" / {material_mpact_ids[id(self.swap_material)]}" + \
+                                 f" / {num_to_str(self.travel_distance)} {self.max_steps}"
             if self.withdraw is not None:
                 string += f" / {self.withdraw}"
             return string + "\n"
