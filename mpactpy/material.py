@@ -9,7 +9,8 @@ import numpy as np
 import openmc
 
 from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written
-from mpactpy.utils import atomic_mass, AVOGADRO, ROOM_TEMPERATURE, \
+from mpactpy.deck import Card
+from mpactpy.utils import atomic_mass, AVOGADRO, ROOM_TEMPERATURE, to_float, \
                           relative_round, ROUNDING_RELATIVE_TOLERANCE as TOL
 
 
@@ -110,21 +111,9 @@ class Material():
 
         def __post_init__(self):
 
-            material_type_mapping = {# Is_Fluid  Is_Depletable  Has_Resonance_Data  Is_Fuel
-                                    (   False,      False,           False,         False): 0,
-                                    (   True,       False,           False,         False): 1,
-                                    (   False,      True,            True,          True ): 2,
-                                    (   False,      True,            True,          False): 3,
-                                    (   False,      False,           True,          False): 4,
-                                    (   False,      True,            False,         False): 5,
-                                    (   True,       False,           True,          False): 6,
-                                    (   True,       True,            False,         False): 7,
-                                    (   True,       True,            True,          False): 8,
-                                    (   True,       True,            True,          True ): 9}
-
             key = (self.is_fluid, self.is_depletable, self.has_resonance, self.is_fuel)
-            assert key in material_type_mapping, f"Invalid material combination: {key}"
-            object.__setattr__(self, "material_type", material_type_mapping[key])
+            assert key in MPACT_MATERIAL_TYPES, f"Invalid material combination: {key}"
+            object.__setattr__(self, "material_type", MPACT_MATERIAL_TYPES[key])
             object.__setattr__(self, "replace_isotopes", MappingProxyType(dict(self.replace_isotopes)))
             assert all(value in MPACT_SUPPORTED_ISOTOPE_IDS for value in self.replace_isotopes.values()), \
                 f"Invalid replacement isotope ID: {self.replace_isotopes.values()}"
@@ -650,6 +639,90 @@ class Material():
 
         return ZZZAAAI
 
+    @staticmethod
+    def read_from_card(card: Card) -> Tuple[int, Material]:
+        """ Method for reading a material from a `mat` card of an MPACT input deck, the inverse of write_to_string
+
+        Isotopes are read by their MPACT isotope ID, so the material has no isotope replacements.
+        An unnamed material gets MPACT's default name, 'MAT <id>'.  The density is not read for
+        number densities, since the material computes it.  The comments of the `mat` line are
+        keyed by None, and those of each other line by the line's first isotope.  The comments
+        of a line that starts no isotope are dropped.
+
+        Parameters
+        ----------
+        card : Card
+            The `mat` card, as split by split_deck
+
+        Returns
+        -------
+        Tuple[int, Material]
+            The material ID and the material
+        """
+
+        number  = card.number
+        entries = [(line, token) for line in card.lines for token in line.tokens]
+        tokens  = [token for _, token in entries]
+        if "::" in tokens:
+            raise NotImplementedError(f"line {number}: the :: delimiter is not supported")
+        if "->" in tokens:
+            raise NotImplementedError(f"line {number}: the -> <libname> input is not supported")
+        assert "\\" in tokens, f"line {number}: expected the \\ delimiter"
+        delimiter = tokens.index("\\")
+        header    = tokens[1:delimiter]
+        types     = {material_type: flags for flags, material_type in MPACT_MATERIAL_TYPES.items()}
+        assert len(header) >= 2 and header[0].isdecimal() and header[1].isdecimal() and int(header[1]) in types, \
+            f"line {number}: id and type = {header[:2]}, expected <id> <type>"
+        mpact_id, flags, header = int(header[0]), types[int(header[1])], header[2:]
+
+        name = None
+        if header and (header[0][0] == '"' or header[0][0].isalpha()):
+            name, header = header[0], header[1:]
+            name         = name[1:-1] if len(name) > 1 and name[0] == name[-1] == '"' else name
+        percent_unit = None
+        if header and header[-1].lower() in MPACT_PERCENT_TAGS:
+            percent_unit, header = MPACT_PERCENT_TAGS[header[-1].lower()], header[:-1]
+        assert len(header) in (0, 2, 4), f"line {number}: inputs = {header}, expected <value> <unit> pairs"
+        values = {}
+        for value, unit in zip(header[::2], header[1::2]):
+            assert unit.upper() == "G/CC" or unit.upper() in MPACT_TEMPERATURE_UNITS, \
+                f"line {number}: unit = {unit}, expected g/cc or a temperature unit"
+            kind = "density" if unit.upper() == "G/CC" else "temperature"
+            assert kind not in values, f"line {number}: {kind} = {value} {unit}, expected one temperature and one density"
+            values[kind] = (to_float(value, number), unit)
+        temperature, temperature_unit = values.get("temperature", (MPACT_DEFAULT_TEMPERATURE, "K"))
+        density                       = values.get("density", (MPACT_DEFAULT_DENSITY, None))[0]
+        assert density > 0., f"line {number}: density = {density}, expected > 0"
+
+        body = entries[delimiter + 1:]
+        assert body and len(body) % 2 == 0, f"line {number}: inputs after \\ = {len(body)}, expected <xsname> <num> pairs"
+        composition = {}
+        comments    = {} if card.lines[0].comments == Comments() else {None: card.lines[0].comments}
+        seen        = {number}
+        for (line, xsname), (_, num) in zip(body[::2], body[1::2]):
+            assert xsname.isdecimal() and int(xsname) in MPACT_ISOTOPE_NAMES, \
+                f"line {line.number}: isotope ID = {xsname}, expected an MPACT isotope ID"
+            iso = MPACT_ISOTOPE_NAMES[int(xsname)]
+            assert iso not in composition, f"line {line.number}: isotope ID = {xsname}, expected once"
+            composition[iso] = to_float(num, line.number)
+            if line.number not in seen and line.comments != Comments():
+                comments[iso] = line.comments
+            seen.add(line.number)
+
+        try:
+            material = Material(temperature      = temperature,
+                                number_densities = None if percent_unit else composition,
+                                mpact_specs      = Material.MPACTSpecs({}, *flags),
+                                temperature_unit = temperature_unit,
+                                percents         = composition if percent_unit else None,
+                                percent_unit     = percent_unit or "at%",
+                                density          = density if percent_unit else None,
+                                name             = f"MAT {mpact_id}" if name is None else name,
+                                comments         = comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: {error}") from error
+        return mpact_id, material
+
     def write_to_string(self, prefix: str = "", mpact_ids: Dict[int, int] = None) -> str:
         """ Method for writing the material to a string
 
@@ -710,6 +783,21 @@ class Material():
         return string
 
 
+# MPACT material types (key: (is_fluid, is_depletable, has_resonance, is_fuel), value: type)
+# "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 27
+MPACT_MATERIAL_TYPES = {# Is_Fluid  Is_Depletable  Has_Resonance_Data  Is_Fuel
+                        (   False,      False,           False,         False): 0,
+                        (   True,       False,           False,         False): 1,
+                        (   False,      True,            True,          True ): 2,
+                        (   False,      True,            True,          False): 3,
+                        (   False,      False,           True,          False): 4,
+                        (   False,      True,            False,         False): 5,
+                        (   True,       False,           True,          False): 6,
+                        (   True,       True,            False,         False): 7,
+                        (   True,       True,            True,          False): 8,
+                        (   True,       True,            True,          True ): 9}
+
+
 # Elements which are only supported in MPACT with natural isotopic abundances
 # Jabaay D., Graham A., "MPACT User’s Manual", ORNL,
 # ORNL/SPR-2021/2331, https://doi.org/10.2172/1887706 (2022)
@@ -728,6 +816,17 @@ MPACT_TEMPERATURE_UNITS = {"K": (0.,     1.),
 # MPACT units for compositions given in percents
 # "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 28
 MPACT_PERCENT_UNITS = ["at%", "wt%"]
+
+
+# MPACT unit tags for compositions given in percents, in lower case (value: percent unit)
+# "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 28
+MPACT_PERCENT_TAGS = {"(at%)": "at%", "(%at)": "at%", "(wt%)": "wt%", "(%wt)": "wt%"}
+
+
+# MPACT default temperature (K) and density (g/cc) of a material
+# "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 27
+MPACT_DEFAULT_TEMPERATURE = 293.15
+MPACT_DEFAULT_DENSITY     = 1.0
 
 
 # MPACT unit strings, which a material name must not be
@@ -1084,3 +1183,7 @@ MPACT_SUPPORTED_ISOTOPE_IDS = {"H1": 1001,
                                "Cf250": 98250,
                                "Cf251": 98251,
                                "Cf252": 98252}
+
+
+# The isotope of each MPACT isotope ID, the inverse of MPACT_SUPPORTED_ISOTOPE_IDS
+MPACT_ISOTOPE_NAMES = {mpact_id: iso for iso, mpact_id in MPACT_SUPPORTED_ISOTOPE_IDS.items()}
