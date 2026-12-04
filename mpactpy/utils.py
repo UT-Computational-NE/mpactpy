@@ -478,7 +478,12 @@ def atomic_mass(name: str) -> float:
         If the element/isotope is not recognized or lacks abundance data.
     """
 
-    name = re.sub(r"(?<=\d)m$", "", name.strip().split("_")[0])
+    name = name.strip()
+
+    try:
+        return openmc.data.atomic_mass(name)
+    except KeyError:
+        name = re.sub(r"(?<=\d)m$", "", name.split("_")[0])
 
     try:
         return openmc.data.atomic_mass(name)

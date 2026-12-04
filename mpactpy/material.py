@@ -671,8 +671,8 @@ class Material():
         delimiter = tokens.index("\\")
         header    = tokens[1:delimiter]
         types     = {material_type: flags for flags, material_type in MPACT_MATERIAL_TYPES.items()}
-        assert len(header) >= 2 and header[0].isdigit() and header[1].isdigit() and int(header[1]) in types, \
-            f"line {number}: found {header[:2]}, expected <id> <type>"
+        assert len(header) >= 2 and header[0].isdecimal() and header[1].isdecimal() and int(header[1]) in types, \
+            f"line {number}: id and type = {header[:2]}, expected <id> <type>"
         mpact_id, flags, header = int(header[0]), types[int(header[1])], header[2:]
 
         name = None
@@ -682,30 +682,30 @@ class Material():
         percent_unit = None
         if header and header[-1].lower() in MPACT_PERCENT_TAGS:
             percent_unit, header = MPACT_PERCENT_TAGS[header[-1].lower()], header[:-1]
-        assert len(header) in (0, 2, 4), f"line {number}: found {header}, expected <value> <unit> pairs"
+        assert len(header) in (0, 2, 4), f"line {number}: inputs = {header}, expected <value> <unit> pairs"
         values = {}
         for value, unit in zip(header[::2], header[1::2]):
             kind = "density" if unit.upper() == "G/CC" else "temperature"
-            assert kind not in values and (kind == "density" or unit.upper() in MPACT_TEMPERATURE_UNITS), \
-                f"line {number}: found {value} {unit}, expected one <temp> <tunit> and one <density> g/cc"
+            assert kind not in values, f"line {number}: {kind} = {value} {unit}, expected one temperature and one density"
             values[kind] = (to_float(value, number), unit)
         temperature, temperature_unit = values.get("temperature", (MPACT_DEFAULT_TEMPERATURE, "K"))
         density                       = values.get("density", (MPACT_DEFAULT_DENSITY, None))[0]
+        assert density > 0., f"line {number}: density = {density}, expected > 0"
 
         body = entries[delimiter + 1:]
-        assert body and len(body) % 2 == 0, f"line {number}: expected <xsname> <num> pairs after the \\ delimiter"
+        assert body and len(body) % 2 == 0, f"line {number}: inputs after \\ = {len(body)}, expected <xsname> <num> pairs"
         composition = {}
         comments    = {} if card.lines[0].comments == Comments() else {None: card.lines[0].comments}
-        lines       = {number}
+        seen        = {number}
         for (line, xsname), (_, num) in zip(body[::2], body[1::2]):
-            assert xsname.isdigit() and int(xsname) in MPACT_ISOTOPE_NAMES, \
-                f"line {line.number}: unknown isotope ID {xsname}"
+            assert xsname.isdecimal() and int(xsname) in MPACT_ISOTOPE_NAMES, \
+                f"line {line.number}: isotope ID = {xsname}, expected an MPACT isotope ID"
             iso = MPACT_ISOTOPE_NAMES[int(xsname)]
-            assert iso not in composition, f"line {line.number}: isotope ID {xsname} given twice"
+            assert iso not in composition, f"line {line.number}: isotope ID = {xsname}, expected once"
             composition[iso] = to_float(num, line.number)
-            if line.number not in lines and line.comments != Comments():
+            if line.number not in seen and line.comments != Comments():
                 comments[iso] = line.comments
-            lines.add(line.number)
+            seen.add(line.number)
 
         try:
             material = Material(temperature      = temperature,
