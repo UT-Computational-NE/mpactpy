@@ -15,8 +15,10 @@ import numpy as np
 
 from mpactpy.material import Material
 from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written
+from mpactpy.deck import Card
 from mpactpy.utils import relative_round, list_to_str, ROUNDING_RELATIVE_TOLERANCE as TOL, \
-                          temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring
+                          temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring, \
+                          expand_repeats, to_float, to_int
 
 
 # =======================================
@@ -346,6 +348,56 @@ class PinMesh(ABC):
         str
             The string that represents the pin mesh
         """
+
+    @staticmethod
+    def read_from_card(card: Card) -> Tuple[str, PinMesh]:
+        """ Method for reading a pin mesh from a pinmesh card of an MPACT input deck
+
+        Parameters
+        ----------
+        card : Card
+            The pinmesh card, as split by split_deck
+
+        Returns
+        -------
+        Tuple[str, PinMesh]
+            The pin mesh name, as written, and the pin mesh
+        """
+
+        number = card.number
+        items  = [(token, line.number) for line in card.lines for token in line.tokens]
+        tokens = [token for token, _ in items]
+        assert card.keyword.lower() == "pinmesh", f"line {number}: expected pinmesh, found {card.keyword}"
+        assert len(tokens) > 2, f"line {number}: expected a pinmesh name and type"
+        name = tokens[1]
+
+        mesh_type = tokens[2].lower()
+        if mesh_type not in ("rec", "gcyl"):
+            raise NotImplementedError(f"line {number}: pinmesh type {tokens[2]} is not supported")
+
+        lists = [[]]
+        for token, line_number in items[3:]:
+            for i, value in enumerate(token.split("/")):
+                if i > 0:
+                    lists.append([])
+                lists[-1] += [(repeat, line_number) for repeat in expand_repeats(value.split(), line_number)]
+        assert len(lists) == 6, f"line {number}: found {len(lists)} lists, expected 6"
+        vals  = [[to_float(*value) for value in values] for values in lists[:3]]
+        ndivs = [[to_int(*value) for value in values] for values in lists[3:]]
+
+        first    = card.lines[0].comments
+        leading  = first.leading + [text for line in card.lines[1:]
+                                    for text in line.comments.leading + [line.comments.inline] if text is not None]
+        comments = {None: Comments(leading, first.inline)} if leading or first.inline is not None else {}
+
+        try:
+            if mesh_type == "rec":
+                return name, RectangularPinMesh(*vals, *ndivs, comments)
+            r, bounds, zvals = vals
+            assert len(bounds) == 4, f"bounds = {bounds}, expected xMin xMax yMin yMax"
+            return name, GeneralCylindricalPinMesh(r, *bounds, zvals, *ndivs, comments)
+        except (AssertionError, ValueError) as error:
+            raise type(error)(f"line {number}: {error}") from error
 
     @abstractmethod
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[PinMesh, List[int]]:
