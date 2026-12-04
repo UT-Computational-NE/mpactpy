@@ -67,9 +67,9 @@ STATE
 GEOM
   mod_dim 4.0 4.0 3.0
 
-  pinmesh 1 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 8 8 8 8 / 5 5 5
+  pinmesh 1 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 4*8 / 3*5
 
-  pin 1 1 / 1 1 1 1 1 1 1 1 1
+  pin 1 1 / 9*1
 
   module 1 2 2 1
     1 1
@@ -80,7 +80,7 @@ GEOM
     1 1
 
   assembly 1
-    1 1 1 1
+    4*1
 
   core
       1
@@ -100,7 +100,7 @@ OPTION
     core   = Core([[Assembly([Lattice([[Module(1, [pins])]])])]])
     output = Model(core, [{"power": "0.0"}], {"xslib": "ORNL mpact_lib.fmt"}, {}).write_to_string(caseid="test", indent=2)
     assert output.count("  mat ") == 2
-    assert "  pin 1 1 / 1 1 1 1 1 1 1 1 1\n  pin 2 1 / 2 2 2 2 2 2 2 2 2\n" in output
+    assert "  pin 1 1 / 9*1\n  pin 2 1 / 9*2\n" in output
 
     crd_specs = Core.CrdSpecs([unequal_material], equal_material, 38.1, 960, "top")
     core      = Core(core.assembly_map, crd_bank=[["A"]], crd_specs=crd_specs)
@@ -142,9 +142,9 @@ TRANS
 GEOM
   mod_dim 4.0 4.0 3.0
 
-  pinmesh 1 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 8 8 8 8 / 5 5 5
+  pinmesh 1 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 4*8 / 3*5
 
-  pin 1 1 / 1 1 1 1 1 1 1 1 1
+  pin 1 1 / 9*1
 
   module 1 2 2 1
     1 1
@@ -155,7 +155,7 @@ GEOM
     1 1
 
   assembly 1
-    1 1 1 1
+    4*1
 
   core
       1
@@ -236,15 +236,15 @@ STATE
 GEOM
   mod_dim 2.0 2.0 1.0 2.0
 
-  pinmesh 1 gcyl 0.25 0.5 / -0.5 0.5 -0.5 0.5 / 1.0 / 1 1 / 16 16 16 / 1
-  pinmesh 2 rec 0.5 1.0 / 0.5 1.0 / 1.0 / 2 2 / 1 1 / 1
-  pinmesh 3 gcyl 0.25 0.5 / -0.5 0.5 -0.5 0.5 / 2.0 / 1 2 / 16 16 16 16 / 1
-  pinmesh 4 rec 0.5 1.0 / 0.5 1.0 / 2.0 / 2 2 / 1 1 / 1
+  pinmesh 1 gcyl 0.25 0.5 / -0.5 0.5 -0.5 0.5 / 1.0 / 2*1 / 3*16 / 1
+  pinmesh 2 rec 0.5 1.0 / 0.5 1.0 / 1.0 / 2*2 / 2*1 / 1
+  pinmesh 3 gcyl 0.25 0.5 / -0.5 0.5 -0.5 0.5 / 2.0 / 1 2 / 4*16 / 1
+  pinmesh 4 rec 0.5 1.0 / 0.5 1.0 / 2.0 / 2*2 / 2*1 / 1
 
-  pin 1 1 / 1 1 2
-  pin 2 2 / 2 2 2 2
-  pin 3 3 / 1 1 2
-  pin 4 4 / 2 2 2 2
+  pin 1 1 / 2*1 2
+  pin 2 2 / 4*2
+  pin 3 3 / 2*1 2
+  pin 4 4 / 4*2
 
   module 1 2 2 1
     1 2

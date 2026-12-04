@@ -189,7 +189,7 @@ class Assembly():
 
         string = write_line(prefix, f"assembly {assembly_id}", self.comments.get(None))
         lattices = [lattice_mpact_ids[lattice] for lattice in self.lattice_map]
-        string += write_line(prefix + prefix, list_to_str(lattices), self.comments.get(0))
+        string += write_line(prefix + prefix, list_to_str(lattices, compress=True), self.comments.get(0))
         return string
 
 
