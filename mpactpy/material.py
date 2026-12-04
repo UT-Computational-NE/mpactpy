@@ -646,7 +646,8 @@ class Material():
         Isotopes are read by their MPACT isotope ID, so the material has no isotope replacements.
         An unnamed material gets MPACT's default name, 'MAT <id>'.  The density is not read for
         number densities, since the material computes it.  The comments of the `mat` line are
-        keyed by None, and those of each other line by the line's first isotope.
+        keyed by None, and those of each other line by the line's first isotope.  The comments
+        of a line that starts no isotope are dropped.
 
         Parameters
         ----------
@@ -706,15 +707,18 @@ class Material():
                 comments[iso] = line.comments
             lines.add(line.number)
 
-        material = Material(temperature      = temperature,
-                            number_densities = None if percent_unit else composition,
-                            mpact_specs      = Material.MPACTSpecs({}, *flags),
-                            temperature_unit = temperature_unit,
-                            percents         = composition if percent_unit else None,
-                            percent_unit     = percent_unit or "at%",
-                            density          = density if percent_unit else None,
-                            name             = f"MAT {mpact_id}" if name is None else name,
-                            comments         = comments)
+        try:
+            material = Material(temperature      = temperature,
+                                number_densities = None if percent_unit else composition,
+                                mpact_specs      = Material.MPACTSpecs({}, *flags),
+                                temperature_unit = temperature_unit,
+                                percents         = composition if percent_unit else None,
+                                percent_unit     = percent_unit or "at%",
+                                density          = density if percent_unit else None,
+                                name             = f"MAT {mpact_id}" if name is None else name,
+                                comments         = comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: {error}") from error
         return mpact_id, material
 
     def write_to_string(self, prefix: str = "", mpact_ids: Dict[int, int] = None) -> str:
