@@ -465,7 +465,7 @@ def atomic_mass(name: str) -> float:
     Parameters
     ----------
     name : str
-        Isotope (e.g., 'U235') or element (e.g., 'U')
+        Isotope (e.g., 'U235') or element (e.g., 'U'), or its MPACT name (e.g., 'C_in_Graphite', 'Ag110m')
 
     Returns
     -------
@@ -478,7 +478,7 @@ def atomic_mass(name: str) -> float:
         If the element/isotope is not recognized or lacks abundance data.
     """
 
-    name = name.strip()
+    name = re.sub(r"(?<=\d)m$", "", name.strip().split("_")[0])
 
     try:
         return openmc.data.atomic_mass(name)

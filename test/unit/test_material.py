@@ -5,6 +5,7 @@ from copy import copy
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from mpactpy import Material, Comments
+from mpactpy.deck import split_deck
 from mpactpy.utils import atomic_mass, AVOGADRO, ROUNDING_RELATIVE_TOLERANCE
 import openmc
 
@@ -180,6 +181,66 @@ def test_material_write_to_string(material):
         Comments(["line\nbreak"])
     with pytest.raises(AssertionError):
         Comments(inline="line\nbreak")
+
+def test_material_read_from_card():
+    def read(text):
+        return Material.read_from_card(split_deck("MATERIAL\n" + text)[0].cards[0])
+
+    specs    = Material.MPACTSpecs(is_depletable=True, has_resonance=True, is_fuel=True)
+    comments = {None: Comments(["FUEL"], "uo2"), "O16": Comments(["oxygen", ""], "O-16")}
+    for material in [Material(326.85, {"U238": 2e-3, "O16": 1e-3}, specs, temperature_unit="C",
+                              name="UO2 fuel", comments=comments),
+                     Material(293.15, percents={"H1": 11.19, "O16": 88.81}, percent_unit="wt%", density=0.9,
+                              name="Water")]:
+        mpact_id, read_material = read(material.write_to_string("  ", {id(material): 7}))
+        assert mpact_id == 7
+        assert read_material == material
+        assert read_material.comments == material.comments
+        assert read_material.write_to_string("  ") == material.write_to_string("  ")
+
+    _, material = read("  mat 1 0 \\\n    6001 1e-3\n    40001 2e-3\n    45001 3e-6\n    47710 4e-6\n")
+    assert isclose(material.density, 3.241484207e-01, rel_tol=TOL)
+
+    mpact_id, material = read( "  mat     737     4          \"M737\" 0.22 g/cc   294.15 K    (wt%) \\\n"
+                               "    13027  0.995  !Al\n"
+                               "     7014  0.0034  !N-14\n"
+                               "     8016  0.001  !O-16\n")
+    assert mpact_id == 737
+    assert isclose(material.number_densities["Al27"], 4.888668745e-03, rel_tol=TOL)
+    assert isclose(material.number_densities["N14"],  3.218768712e-05, rel_tol=TOL)
+    assert isclose(material.number_densities["O16"],  8.288049037e-06, rel_tol=TOL)
+    assert material.write_to_string("  ", {id(material): 737}) == ("  mat 737 4 M737 0.22 g/cc 294.15 K (wt%) \\\n"
+                                                                   "    13027 0.995 !Al\n"
+                                                                   "    7014 0.0034 !N-14\n"
+                                                                   "    8016 0.001 !O-16\n")
+
+    _, material = read("  mat 5 9 1.5 G/CC 20.0 c (%AT) \\ 1001 2.0 !water\n    8016 1.0 92235 1e-3 !mixed\n")
+    assert material.is_fluid and material.is_depletable and material.has_resonance and material.is_fuel
+    assert material.write_to_string("  ") == ("  mat 1 9 \"MAT 5\" 1.5 g/cc 20.0 C (at%) \\ !water\n"
+                                              "    1001 2.0\n"
+                                              "    8016 1.0 !mixed\n"
+                                              "    92235 0.001\n")
+    _, material = read("  mat 6 1 \"M6\" 9.9 g/cc \\\n    1001 1e-3\n")
+    assert material.write_to_string("  ") == (f"  mat 1 1 M6 {1e-3 * 1e24 * atomic_mass('H1') / AVOGADRO} g/cc 293.15 K \\\n"
+                                               "    1001 0.001\n")
+    _, material = read("  mat 7 0 (wt%) \\\n    1001 1.0\n")
+    assert material.write_to_string("  ") == ("  mat 1 0 \"MAT 7\" 1.0 g/cc 293.15 K (wt%) \\\n"
+                                              "    1001 1.0\n")
+
+    for text, error in [("mat 1 0 300.0 K -> lib.xs \\ 1001 1.0", NotImplementedError),
+                        ("mat 1 0 300.0 K :: 1001",               NotImplementedError),
+                        ("mat 1 0 300.0 K 1001 1.0",              AssertionError),
+                        ("mat x 0 \\ 1001 1.0",                    AssertionError),
+                        ("mat 1 10 \\ 1001 1.0",                   AssertionError),
+                        ("mat 1 0 300.0 \\ 1001 1.0",              AssertionError),
+                        ("mat 1 0 300.0 g \\ 1001 1.0",            AssertionError),
+                        ("mat 1 0 300.0 K 400.0 K \\ 1001 1.0",    AssertionError),
+                        ("mat 1 0 \\",                             AssertionError),
+                        ("mat 1 0 \\ 1001",                        AssertionError),
+                        ("mat 1 0 \\ 99999 1.0",                   AssertionError),
+                        ("mat 1 0 \\ 1001 1.0 1001 2.0",           AssertionError)]:
+        with pytest.raises(error, match="^line 2:"):
+            read("  " + text + "\n")
 
 def test_material_temperature_units():
     for temp, unit in [(20.0, "c"), (68.0, "F"), (527.67, "R")]:
