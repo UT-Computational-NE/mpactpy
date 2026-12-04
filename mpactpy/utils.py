@@ -361,6 +361,26 @@ def to_float(token: str, number: int) -> float:
     return float(token.replace("d", "e").replace("D", "e"))
 
 
+def to_int(token: str, number: int) -> int:
+    """ Function for reading a non-negative integer
+
+    Parameters
+    ----------
+    token : str
+        The token to read
+    number : int
+        The line number, for error messages
+
+    Returns
+    -------
+    int
+        The value of the token
+    """
+
+    assert re.fullmatch(r"\d+", token), f"line {number}: token = {token}, expected a non-negative integer"
+    return int(token)
+
+
 T = TypeVar('T', bound=Hashable)
 
 def unique(elements: List[T]) -> List[T]:

@@ -15,8 +15,10 @@ import numpy as np
 
 from mpactpy.material import Material
 from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written
+from mpactpy.deck import Card
 from mpactpy.utils import relative_round, list_to_str, ROUNDING_RELATIVE_TOLERANCE as TOL, \
-                          temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring
+                          temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring, \
+                          expand_repeats, to_float, to_int
 
 
 # =======================================
@@ -346,6 +348,39 @@ class PinMesh(ABC):
         str
             The string that represents the pin mesh
         """
+
+    @staticmethod
+    def read_from_card(card: Card) -> Tuple[str, PinMesh]:
+        """ Method for reading a pin mesh from a pinmesh card of an MPACT input deck
+
+        Parameters
+        ----------
+        card : Card
+            The pinmesh card, as split by split_deck
+
+        Returns
+        -------
+        Tuple[str, PinMesh]
+            The pin mesh name, as written, and the pin mesh
+        """
+
+        number = card.number
+        tokens = [token for line in card.lines for token in line.tokens]
+        assert card.keyword.lower() == "pinmesh", f"line {number}: expected pinmesh, found {card.keyword}"
+        assert len(tokens) > 2, f"line {number}: expected a pinmesh name and type"
+
+        # pylint: disable-next=protected-access
+        readers = {"rec": RectangularPinMesh._read_lists, "gcyl": GeneralCylindricalPinMesh._read_lists}
+        if tokens[2].lower() not in readers:
+            raise NotImplementedError(f"line {number}: pinmesh type {tokens[2]} is not supported")
+
+        lists = [expand_repeats(values.split(), number) for values in " ".join(tokens[3:]).split("/")]
+        assert len(lists) == 6, f"line {number}: found {len(lists)} lists, expected 6"
+        first    = card.lines[0].comments
+        leading  = first.leading + [text for line in card.lines[1:]
+                                    for text in line.comments.leading + [line.comments.inline] if text is not None]
+        comments = {None: Comments(leading, first.inline)} if leading or first.inline is not None else {}
+        return tokens[1], readers[tokens[2].lower()](lists, number, comments)
 
     @abstractmethod
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[PinMesh, List[int]]:
@@ -680,6 +715,12 @@ class RectangularPinMesh(PinMesh):
                +  f"{list_to_str(self._ndivz, compress=True)}"
 
         return write_line(prefix, string, self.comments.get(None))
+
+    @staticmethod
+    def _read_lists(lists: List[List[str]], number: int, comments: Dict[Optional[int], Comments]) -> RectangularPinMesh:
+        xvals, yvals, zvals = ([to_float(token, number) for token in values] for values in lists[:3])
+        ndivx, ndivy, ndivz = ([to_int(token, number) for token in values] for values in lists[3:])
+        return RectangularPinMesh(xvals, yvals, zvals, ndivx, ndivy, ndivz, comments)
 
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[RectangularPinMesh, List[int]]:
         """Return a copy with additional Cartesian material interfaces.
@@ -1071,6 +1112,13 @@ class GeneralCylindricalPinMesh(PinMesh):
                +  f"{list_to_str(self._ndiva_inside_bounds, compress=True)} / {list_to_str(self._ndivz, compress=True)}"
 
         return write_line(prefix, string, self.comments.get(None))
+
+    @staticmethod
+    def _read_lists(lists: List[List[str]], number: int, comments: Dict[Optional[int], Comments]) -> GeneralCylindricalPinMesh:
+        r, bounds, zvals    = ([to_float(token, number) for token in values] for values in lists[:3])
+        assert len(bounds) == 4, f"line {number}: bounds = {lists[1]}, expected xMin xMax yMin yMax"
+        ndivr, ndiva, ndivz = ([to_int(token, number) for token in values] for values in lists[3:])
+        return GeneralCylindricalPinMesh(r, *bounds, zvals, ndivr, ndiva, ndivz, comments)
 
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[GeneralCylindricalPinMesh, List[int]]:
         """Return a copy with additional radial and axial material interfaces.
