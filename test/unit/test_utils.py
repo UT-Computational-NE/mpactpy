@@ -12,6 +12,7 @@ from mpactpy.utils import (
     relative_round,
     subdivide_ring,
     to_float,
+    to_int,
 )
 
 
@@ -140,3 +141,7 @@ def test_to_float():
 
     with pytest.raises(AssertionError, match="^line 4:"):
         to_float("inf", 4)
+
+    assert to_int("10", 4) == 10
+    with pytest.raises(AssertionError, match="^line 4:"):
+        to_int("1.0", 4)

@@ -379,7 +379,8 @@ def test_pinmesh_read_from_card():
                                              [6.9342], [7, 1, 1, 1], [32] * 11, [1])
     assert read.comments == {None: Comments([], "NW transient rod")}
 
-    name, read = read_pinmesh("  !above\n  pinmesh 1 rec 1.0 2.0 / 2.0 !first\n  !between\n    / 3.0 / 2*5\n    / 5 / 1 !last\n")
+    name, read = read_pinmesh("  !above\n  pinmesh 1 rec 1.0 2.0 / 2.0 !first\n"
+                              "  !between\n    / 3.0d0 / 2*5\n    / 5 / 1 !last\n")
     assert read == RectangularPinMesh([1.0, 2.0], [2.0], [3.0], [5, 5], [5], [1])
     assert read.comments == {None: Comments(["above", "between", "last"], "first")}
     assert read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n")[1].comments == {}
