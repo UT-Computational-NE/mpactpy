@@ -25,6 +25,9 @@ AVOGADRO = openmc.data.AVOGADRO
 # Room Temperature in Kelvin
 ROOM_TEMPERATURE = 293.6
 
+# The pattern of a floating point number in an MPACT input deck
+FLOAT_PATTERN = r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?"
+
 RadialDivisionType = Literal["equal_thickness", "equal_volume"]
 
 
@@ -311,9 +314,6 @@ def expand_repeats(tokens: List[str], number: int) -> List[str]:
         expanded += [match.group(2)] * int(match.group(1))
     return expanded
 
-
-# A floating point number, including Fortran-style exponents (e.g. 1.0d0)
-FLOAT_PATTERN = r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?"
 
 def to_float(token: str, number: int) -> float:
     """ Function for reading a floating point number, including Fortran-style exponents (e.g. 1.0d0)

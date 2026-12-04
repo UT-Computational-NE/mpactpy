@@ -25,12 +25,16 @@ geom
 OPTION
   conv_crit 1E-5 1E-4
     -1.0
-    3*2.0
+    2*T
+    "a b"
   2d1d_relax smooth
   -x 1
+  _x 2
 STATE
   deplete DAYS 0.0 1.0
     2.0 3.0
+  mat_trans 1 2 / U235 / 0.1
+    / grams / days
   not_in_manual T
   T F
   ! End of deck
@@ -64,11 +68,11 @@ def test_split_deck():
     assert [line.tokens for line in geom.cards[2].lines] == [["crd_bank"], ["A", "-"], ["-", "A"]]
 
     option = blocks[3]
-    assert [card.keyword for card in option.cards] == ["conv_crit", "2d1d_relax", "-x"]
-    assert [line.tokens for line in option.cards[0].lines] == [["conv_crit", "1E-5", "1E-4"], ["-1.0"], ["3*2.0"]]
+    assert [card.keyword for card in option.cards] == ["conv_crit", "2d1d_relax", "-x", "_x"]
+    assert [line.tokens for line in option.cards[0].lines] == [["conv_crit", "1E-5", "1E-4"], ["-1.0"], ["2*T"], ['"a b"']]
 
     state = blocks[4]
-    assert [card.keyword for card in state.cards] == ["deplete", "not_in_manual", "T"]
+    assert [card.keyword for card in state.cards] == ["deplete", "mat_trans", "not_in_manual", "T"]
     assert [line.tokens for line in state.cards[0].lines] == [["deplete", "DAYS", "0.0", "1.0"], ["2.0", "3.0"]]
     assert state.trailing == [" End of deck"]
 

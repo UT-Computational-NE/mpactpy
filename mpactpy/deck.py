@@ -143,5 +143,5 @@ def split_deck(text: str) -> List[Block]:
 def _starts_card(block_name: str, token: str) -> bool:
     keywords = BLOCK_KEYWORDS.get(block_name.upper())
     if keywords is None:
-        return not re.fullmatch(rf"(\d+\*)?{FLOAT_PATTERN}", token)
+        return (token[0].isalnum() or token[0] in "_-") and not re.fullmatch(rf"\d+\*\S+|{FLOAT_PATTERN}", token)
     return token.lower() in keywords
