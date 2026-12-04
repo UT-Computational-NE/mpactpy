@@ -222,8 +222,8 @@ def test_material_read_from_card():
                                               "    92235 0.001\n")
     _, material = read("  mat 6 1 \"M6\" 9.9 g/cc \\\n    1001 1e-3\n")
     assert isclose(material.density, 1.673532838e-03, rel_tol=TOL)
-    assert material.write_to_string("  ") == (f"  mat 1 1 M6 {material.density} g/cc 293.15 K \\\n"
-                                               "    1001 0.001\n")
+    assert material.write_to_string("  ") == ("  mat 1 1 M6 0.0016735328383423573 g/cc 293.15 K \\\n"
+                                              "    1001 0.001\n")
     _, material = read("  mat 7 0 (wt%) \\\n    1001 1.0\n")
     assert material.write_to_string("  ") == ("  mat 1 0 \"MAT 7\" 1.0 g/cc 293.15 K (wt%) \\\n"
                                               "    1001 1.0\n")
