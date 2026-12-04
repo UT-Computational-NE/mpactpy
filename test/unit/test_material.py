@@ -234,7 +234,7 @@ def test_material_read_from_card():
                         ("mat 1 0 300.0 K 1001 1.0",              AssertionError),
                         ("mat 1 \\ 1001 1.0",                      AssertionError),
                         ("mat x 0 \\ 1001 1.0",                    AssertionError),
-                        ("mat 1 x \\ 1001 1.0",                    AssertionError),
+                        ("mat 1 ² \\ 1001 1.0",                    AssertionError),
                         ("mat ² 0 \\ 1001 1.0",                    AssertionError),
                         ("mat 1 0 \"abc \\ 1001 1.0",              AssertionError),
                         ("mat 1 10 \\ 1001 1.0",                   AssertionError),
@@ -252,6 +252,8 @@ def test_material_read_from_card():
                         ("mat 1 0 \\ 1001 1.0 1001 2.0",           AssertionError)]:
         with pytest.raises(error, match="^line 2:"):
             read("  " + text + "\n")
+    with pytest.raises(AssertionError, match="^line 2: unit = g/cm3,"):
+        read("  mat 1 0 1.0 g/cm3 300.0 K \\ 1001 1.0\n")
 
 def test_material_temperature_units():
     for temp, unit in [(20.0, "c"), (68.0, "F"), (527.67, "R")]:

@@ -685,6 +685,8 @@ class Material():
         assert len(header) in (0, 2, 4), f"line {number}: inputs = {header}, expected <value> <unit> pairs"
         values = {}
         for value, unit in zip(header[::2], header[1::2]):
+            assert unit.upper() == "G/CC" or unit.upper() in MPACT_TEMPERATURE_UNITS, \
+                f"line {number}: unit = {unit}, expected g/cc or a temperature unit"
             kind = "density" if unit.upper() == "G/CC" else "temperature"
             assert kind not in values, f"line {number}: {kind} = {value} {unit}, expected one temperature and one density"
             values[kind] = (to_float(value, number), unit)
