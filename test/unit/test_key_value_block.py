@@ -16,10 +16,10 @@ def key_value_block():
 @pytest.fixture
 def equal_key_value_block():
     block = KeyValueBlock("option")
-    block.add("BOUND_COND", "1 1 1 1 1 1", comment="different comment")
-    block.add("param",      "MOC_KERNEL SIK 2")
+    block.add("BOUND_COND", "6*1", comment="different comment")
+    block.add("param",      "MOC_KERNEL SIK 2.0")
     block.add("param",      "SHIELD_MOC_KERNEL SIK 2")
-    block.add("conv_crit",  "1E-6 1E-4")
+    block.add("conv_crit",  "1.000001E-6 1.0d-4")
     return block
 
 @pytest.fixture
@@ -42,6 +42,23 @@ def test_key_value_block_equality(key_value_block, equal_key_value_block, unequa
     assert key_value_block != unequal_key_value_block
     assert KeyValueBlock("STATE") != KeyValueBlock("OPTION")
 
+    def state(cards):
+        return KeyValueBlock.from_dict("STATE", cards)
+
+    assert state({"power": "100.0"}) == state({"power": "100"})
+    assert state({"power": "100.0"}) == state({"power": "1.0e2"})
+    assert state({"power": "100.0"}) == state({"power": "1.0D2"})
+    assert state({"power": "100.0"}) == state({"power": "100.0001"})
+    assert state({"power": "100.0"}) != state({"power": "100.1"})
+    assert state({"deplete": "DAYS 3*1.0"}) == state({"deplete": "DAYS 1.0 1.0 1.0"})
+    assert state({"deplete": "DAYS 3*1.0"}) != state({"deplete": "DAYS 1.0 1.0"})
+    assert state({"power": "-.5 12*1"}) == state({"power": "-0.5" + " 1" * 12})
+    assert state({"restart_write": "restart.h5 EOC"}) != state({"restart_write": "Restart.h5 EOC"})
+    assert state({"restart_write": "restart.h5 EOC"}) != state({"restart_write": "restart.h5 eoc"})
+    assert state({"power": "1e2"}) != state({"power": "1e2 MW"})
+    assert state({"power": "1e2"}) != state({"rated_power": "1e2"})
+    assert state({"power": "1e2"}) != state({"power": "1e2", "boron": "0"})
+
 def test_key_value_block_hash(key_value_block, equal_key_value_block, unequal_key_value_block):
     assert hash(key_value_block) == hash(equal_key_value_block)
     assert hash(key_value_block) != hash(unequal_key_value_block)
@@ -53,14 +70,14 @@ def test_key_value_block_hash(key_value_block, equal_key_value_block, unequal_ke
 
 def test_key_value_block_snapshot(key_value_block):
     snapshot = key_value_block.snapshot()
-    assert snapshot == ("option", (("bound_cond", "1 1 1 1 1 1"),
-                                   ("param",      "MOC_KERNEL SIK 2"),
-                                   ("param",      "SHIELD_MOC_KERNEL SIK 2"),
-                                   ("conv_crit",  "1E-6 1E-4")))
+    assert snapshot == ("option", (("bound_cond", (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)),
+                                   ("param",      ("MOC_KERNEL", "SIK", 2.0)),
+                                   ("param",      ("SHIELD_MOC_KERNEL", "SIK", 2.0)),
+                                   ("conv_crit",  (1E-6, 1E-4))))
 
-    key_value_block["conv_crit"] = "1E-7 1E-5"
-    assert snapshot[1][-1] == ("conv_crit", "1E-6 1E-4")
-    assert key_value_block.snapshot()[1][-1] == ("conv_crit", "1E-7 1E-5")
+    key_value_block["conv_crit"] = "1.000001E-7 1E-5"
+    assert snapshot[1][-1] == ("conv_crit", (1E-6, 1E-4))
+    assert key_value_block.snapshot()[1][-1] == ("conv_crit", (1E-7, 1E-5))
 
 def test_key_value_block_write_to_string(key_value_block):
     output = key_value_block.write_to_string(prefix="  ")
@@ -143,11 +160,11 @@ def test_key_value_block_delete(key_value_block):
         del key_value_block["param"]
 
 def test_key_value_block_from_dict():
-    block = KeyValueBlock.from_dict("STATE", {"power":   "0.0",
-                                          "deplete": "DAYS 0.0"})
+    block = KeyValueBlock.from_dict("STATE", {"power":   "1.0d2",
+                                              "deplete": "DAYS 3*1.0"})
     expected_output = "STATE\n" + \
-                      "  power 0.0\n" + \
-                      "  deplete DAYS 0.0\n"
+                      "  power 1.0d2\n" + \
+                      "  deplete DAYS 3*1.0\n"
     assert block.write_to_string(prefix="  ") == expected_output
 
 def test_key_value_block_invalid_input(key_value_block):
