@@ -26,6 +26,9 @@ OPTION
   conv_crit 1E-5 1E-4
     -1.0
     2*T
+    3*2.0
+    3*abc
+    12*abc
     "a b"
   2d1d_relax smooth
   -x 1
@@ -69,7 +72,8 @@ def test_split_deck():
 
     option = blocks[3]
     assert [card.keyword for card in option.cards] == ["conv_crit", "2d1d_relax", "-x", "_x"]
-    assert [line.tokens for line in option.cards[0].lines] == [["conv_crit", "1E-5", "1E-4"], ["-1.0"], ["2*T"], ['"a b"']]
+    assert [line.tokens for line in option.cards[0].lines] == [["conv_crit", "1E-5", "1E-4"], ["-1.0"], ["2*T"], ["3*2.0"],
+                                                                ["3*abc"], ["12*abc"], ['"a b"']]
 
     state = blocks[4]
     assert [card.keyword for card in state.cards] == ["deplete", "mat_trans", "not_in_manual", "T"]

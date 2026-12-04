@@ -28,6 +28,9 @@ ROOM_TEMPERATURE = 293.6
 # The pattern of a floating point number in an MPACT input deck
 FLOAT_PATTERN = r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?"
 
+# The pattern of a repeated token r*n in an MPACT input deck
+REPEAT_PATTERN = r"(\d+)\*([^*]+)"
+
 RadialDivisionType = Literal["equal_thickness", "equal_volume"]
 
 
@@ -309,7 +312,7 @@ def expand_repeats(tokens: List[str], number: int) -> List[str]:
         if "*" not in token:
             expanded.append(token)
             continue
-        match = re.fullmatch(r"(\d+)\*([^*]+)", token)
+        match = re.fullmatch(REPEAT_PATTERN, token)
         assert match, f"line {number}: token = {token}, expected r*n with an integer r"
         expanded += [match.group(2)] * int(match.group(1))
     return expanded
