@@ -145,3 +145,5 @@ def test_to_float():
     assert to_int("10", 4) == 10
     with pytest.raises(AssertionError, match="^line 4:"):
         to_int("1.0", 4)
+    with pytest.raises(AssertionError, match="^line 4:"):
+        to_int("-1", 4)

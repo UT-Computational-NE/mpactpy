@@ -365,18 +365,24 @@ class PinMesh(ABC):
         """
 
         number = card.number
-        tokens = [token for line in card.lines for token in line.tokens]
+        tokens = card.lines[0].tokens
         assert card.keyword.lower() == "pinmesh", f"line {number}: expected pinmesh, found {card.keyword}"
         assert len(tokens) > 2, f"line {number}: expected a pinmesh name and type"
+        name = tokens[1]
 
         mesh_type = tokens[2].lower()
         if mesh_type not in ("rec", "gcyl"):
             raise NotImplementedError(f"line {number}: pinmesh type {tokens[2]} is not supported")
 
-        lists = [expand_repeats(values.split(), number) for values in " ".join(tokens[3:]).split("/")]
+        lists = [[]]
+        for line in card.lines:
+            for i, values in enumerate(" ".join(line.tokens[3 if line is card.lines[0] else 0:]).split("/")):
+                if i > 0:
+                    lists.append([])
+                lists[-1] += [(token, line.number) for token in expand_repeats(values.split(), line.number)]
         assert len(lists) == 6, f"line {number}: found {len(lists)} lists, expected 6"
-        vals  = [[to_float(token, number) for token in values] for values in lists[:3]]
-        ndivs = [[to_int(token, number) for token in values] for values in lists[3:]]
+        vals  = [[to_float(*value) for value in values] for values in lists[:3]]
+        ndivs = [[to_int(*value) for value in values] for values in lists[3:]]
 
         first    = card.lines[0].comments
         leading  = first.leading + [text for line in card.lines[1:]
@@ -385,12 +391,12 @@ class PinMesh(ABC):
 
         try:
             if mesh_type == "rec":
-                return tokens[1], RectangularPinMesh(*vals, *ndivs, comments)
+                return name, RectangularPinMesh(*vals, *ndivs, comments)
             r, bounds, zvals = vals
-            assert len(bounds) == 4, f"bounds = {lists[1]}, expected xMin xMax yMin yMax"
-            return tokens[1], GeneralCylindricalPinMesh(r, *bounds, zvals, *ndivs, comments)
-        except AssertionError as error:
-            raise AssertionError(f"line {number}: {error}") from error
+            assert len(bounds) == 4, f"bounds = {bounds}, expected xMin xMax yMin yMax"
+            return name, GeneralCylindricalPinMesh(r, *bounds, zvals, *ndivs, comments)
+        except (AssertionError, ValueError) as error:
+            raise type(error)(f"line {number}: {error}") from error
 
     @abstractmethod
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[PinMesh, List[int]]:
