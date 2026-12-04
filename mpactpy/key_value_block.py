@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from math import isclose
 import re
+from mpactpy.comments import Comments
+from mpactpy.deck import Block
 from mpactpy.utils import relative_round, ROUNDING_RELATIVE_TOLERANCE as TOL
 
 Token = Union[float, str]
@@ -155,6 +157,39 @@ class KeyValueBlock():
         for keyword, value in cards.items():
             block.add(keyword, value)
         return block
+
+    @staticmethod
+    def read_from_block(block: Block) -> KeyValueBlock:
+        """ Method for reading a key/value block from a block of an MPACT input deck
+
+        The comments of the block name line become comment-only lines at the top of the
+        block.  A card that runs onto more lines is joined into one value, and the comments
+        of its continuation lines become comment-only lines before the card.
+
+        Parameters
+        ----------
+        block : Block
+            The block, as split by split_deck
+
+        Returns
+        -------
+        KeyValueBlock
+            The key/value block, with its cards and comments in order
+        """
+
+        key_value_block = KeyValueBlock(block.name)
+        pending         = KeyValueBlock._comment_lines(block.line.comments)
+        for card in block.cards:
+            pending += card.lines[0].comments.leading
+            for line in card.lines[1:]:
+                pending += KeyValueBlock._comment_lines(line.comments)
+            for text in pending:
+                key_value_block.add_comment(text)
+            pending = []
+            key_value_block.add(card.keyword, " ".join(card.tokens[1:]), card.lines[0].comments.inline)
+        for text in pending + block.trailing:
+            key_value_block.add_comment(text)
+        return key_value_block
 
     def get_all(self, keyword: str) -> List[str]:
         """ Method for getting the values of every card with a given keyword
@@ -310,8 +345,12 @@ class KeyValueBlock():
         return entry.keyword is not None and entry.keyword.lower() == keyword.lower()
 
     @staticmethod
+    def _comment_lines(comments: Comments) -> List[str]:
+        return comments.leading + ([] if comments.inline is None else [comments.inline])
+
+    @staticmethod
     def _check_card(keyword: str, value: str, comment: Optional[str]) -> None:
         assert len(keyword) > 0 and not any(c.isspace() for c in keyword), f"keyword = {keyword}"
-        assert not keyword.startswith("!"), f"keyword = {keyword}"
+        assert "!" not in keyword, f"keyword = {keyword}"
         assert "\n" not in value and "!" not in value, f"value = {value}"
         assert comment is None or "\n" not in comment, f"comment = {comment}"
