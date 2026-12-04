@@ -392,9 +392,13 @@ def test_pinmesh_read_from_card():
         read_pinmesh("  pin 1 1 / 1 2\n")
     with pytest.raises(AssertionError, match="^line 2:"):
         read_pinmesh("  pinmesh 1\n")
-    with pytest.raises(AssertionError, match="^line 2:"):
+    with pytest.raises(AssertionError, match="^line 2: found 5 lists"):
         read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5\n")
     with pytest.raises(AssertionError, match="^line 2:"):
         read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5.0 / 1\n")
     with pytest.raises(AssertionError, match="^line 2:"):
         read_pinmesh("  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 / 1.0 / 1 / 2*8 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2: len\\(ndivx\\)"):
+        read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 2*5 / 5 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2: len\\(ndiva\\)"):
+        read_pinmesh("  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 1.0 / 1.0 / 1 / 8 / 1\n")

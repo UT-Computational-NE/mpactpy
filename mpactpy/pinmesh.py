@@ -383,11 +383,14 @@ class PinMesh(ABC):
                                     for text in line.comments.leading + [line.comments.inline] if text is not None]
         comments = {None: Comments(leading, first.inline)} if leading or first.inline is not None else {}
 
-        if mesh_type == "rec":
-            return tokens[1], RectangularPinMesh(*vals, *ndivs, comments)
-        r, bounds, zvals = vals
-        assert len(bounds) == 4, f"line {number}: bounds = {lists[1]}, expected xMin xMax yMin yMax"
-        return tokens[1], GeneralCylindricalPinMesh(r, *bounds, zvals, *ndivs, comments)
+        try:
+            if mesh_type == "rec":
+                return tokens[1], RectangularPinMesh(*vals, *ndivs, comments)
+            r, bounds, zvals = vals
+            assert len(bounds) == 4, f"bounds = {lists[1]}, expected xMin xMax yMin yMax"
+            return tokens[1], GeneralCylindricalPinMesh(r, *bounds, zvals, *ndivs, comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: {error}") from error
 
     @abstractmethod
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[PinMesh, List[int]]:
