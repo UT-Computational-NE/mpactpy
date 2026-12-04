@@ -384,6 +384,8 @@ def test_pinmesh_read_from_card():
     assert name == "007"
     assert read == RectangularPinMesh([1.0, 2.0], [2.0], [3.0], [5, 5], [5], [1])
     assert read.comments == {None: Comments(["above", "between", "last"], "first")}
+    assert read_pinmesh("  pinmesh 1\n    rec 1.0 / 1.0\n    / 1.0 / 5 / 5 / 1\n") == \
+           read_pinmesh("  pinmesh\n    1 rec 1.0/1.0/1.0 / 5 / 5 / 1\n")
     assert read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n")[1].comments == {}
     assert read_pinmesh("  !above\n  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n")[1].comments == {None: Comments(["above"])}
 
@@ -399,6 +401,8 @@ def test_pinmesh_read_from_card():
         read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1 /\n")
     with pytest.raises(AssertionError, match="^line 3:"):
         read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0\n    / 5 / 5.0 / 1\n")
+    with pytest.raises(AssertionError, match="^line 3:"):
+        read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0\n    / 5 / 5 / x*2\n")
     with pytest.raises(ValueError, match="^line 2: Rounding"):
         read_pinmesh("  pinmesh 1 rec 1.0 1.00000000001 / 1.0 / 1.0 / 1 1 / 1 / 1\n")
     with pytest.raises(AssertionError, match="^line 2:"):

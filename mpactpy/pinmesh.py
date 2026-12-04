@@ -365,7 +365,8 @@ class PinMesh(ABC):
         """
 
         number = card.number
-        tokens = card.lines[0].tokens
+        items  = [(token, line.number) for line in card.lines for token in line.tokens]
+        tokens = [token for token, _ in items]
         assert card.keyword.lower() == "pinmesh", f"line {number}: expected pinmesh, found {card.keyword}"
         assert len(tokens) > 2, f"line {number}: expected a pinmesh name and type"
         name = tokens[1]
@@ -375,11 +376,11 @@ class PinMesh(ABC):
             raise NotImplementedError(f"line {number}: pinmesh type {tokens[2]} is not supported")
 
         lists = [[]]
-        for line in card.lines:
-            for i, values in enumerate(" ".join(line.tokens[3 if line is card.lines[0] else 0:]).split("/")):
+        for token, line_number in items[3:]:
+            for i, value in enumerate(token.split("/")):
                 if i > 0:
                     lists.append([])
-                lists[-1] += [(token, line.number) for token in expand_repeats(values.split(), line.number)]
+                lists[-1] += [(repeat, line_number) for repeat in expand_repeats(value.split(), line_number)]
         assert len(lists) == 6, f"line {number}: found {len(lists)} lists, expected 6"
         vals  = [[to_float(*value) for value in values] for values in lists[:3]]
         ndivs = [[to_int(*value) for value in values] for values in lists[3:]]
