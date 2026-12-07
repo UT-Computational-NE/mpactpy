@@ -159,8 +159,8 @@ class KeyValueBlock():
         return block
 
     @staticmethod
-    def read_from_block(block: Block) -> KeyValueBlock:
-        """ Method for reading a key/value block from a block of an MPACT input deck
+    def from_block(block: Block) -> KeyValueBlock:
+        """ Method for creating a key/value block from a block of an MPACT input deck
 
         The comments of the block name line become comment-only lines at the top of the
         block.  A card that runs onto more lines is joined into one value, and the comments

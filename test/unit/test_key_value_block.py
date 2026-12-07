@@ -168,7 +168,7 @@ def test_key_value_block_from_dict():
                       "  deplete DAYS 3*1.0\n"
     assert block.write_to_string(prefix="  ") == expected_output
 
-def test_key_value_block_read_from_block(key_value_block):
+def test_key_value_block_from_block(key_value_block):
     deck = """\
 ! State header
 STATE ! hot full power
@@ -189,7 +189,7 @@ XSEC
 TRANS ! no cards
   ! end of deck
 """
-    blocks = [KeyValueBlock.read_from_block(block) for block in split_deck(deck)]
+    blocks = [KeyValueBlock.from_block(block) for block in split_deck(deck)]
     assert [block.name for block in blocks] == ["STATE", "STATE", "OPTION", "XSEC", "TRANS"]
     assert blocks[0].entries == [KeyValueBlock.Entry(None,      " State header"),
                                  KeyValueBlock.Entry(None,      " hot full power"),
@@ -208,7 +208,7 @@ TRANS ! no cards
                                  KeyValueBlock.Entry(None, " end of deck")]
 
     key_value_block.add_comment(" last line")
-    block = KeyValueBlock.read_from_block(split_deck(key_value_block.write_to_string())[0])
+    block = KeyValueBlock.from_block(split_deck(key_value_block.write_to_string())[0])
     assert block.name    == key_value_block.name
     assert block.entries == key_value_block.entries
 
