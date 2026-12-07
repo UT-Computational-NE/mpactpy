@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import List
+from typing import List, Optional, Tuple
 from dataclasses import dataclass, field
 import re
 
@@ -48,6 +48,8 @@ class Card():
         The card keyword, as written
     number : int
         The line number of the card's first line
+    tokens : List[str]
+        The tokens of all of the card's lines, in order
     """
 
     lines: List[Line]
@@ -59,6 +61,10 @@ class Card():
     @property
     def number(self) -> int:
         return self.lines[0].number
+
+    @property
+    def tokens(self) -> List[str]:
+        return [token for line in self.lines for token in line.tokens]
 
 
 @dataclass
@@ -138,6 +144,33 @@ def split_deck(text: str) -> List[Block]:
     if blocks:
         blocks[-1].trailing = leading
     return blocks
+
+
+def read_caseid(block: Block) -> Tuple[str, Optional[str]]:
+    """ Function for reading the case name and description of a CASEID block
+
+    Parameters
+    ----------
+    block : Block
+        The CASEID block, as split by split_deck
+
+    Returns
+    -------
+    Tuple[str, Optional[str]]
+        The case name and the description (None if there is none), without their
+        surrounding double quotes
+    """
+
+    number, tokens = block.line.number, block.line.tokens
+    assert block.name.upper() == "CASEID", f"line {number}: expected CASEID, found {block.name}"
+    assert 2 <= len(tokens) <= 3, f"line {number}: found {tokens[1:]}, expected a case name and an optional description"
+    values = []
+    for token in tokens[1:]:
+        value = token[1:-1] if len(token) > 1 and token[0] == token[-1] == '"' else token
+        assert '"' not in value, f"line {number}: stray quote in {token}"
+        values.append(value)
+    assert len(values[0]) > 0, f"line {number}: empty case name"
+    return values[0], values[1] if len(values) == 2 else None
 
 
 def _starts_card(block_name: str, token: str) -> bool:

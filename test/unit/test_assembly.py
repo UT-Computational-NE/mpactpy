@@ -103,7 +103,7 @@ def test_assembly_write_to_string(assembly, lattice):
                                       lattice_mpact_ids={lattice: 4},
                                       assembly_mpact_ids={assembly: 3})
     expected_output = "  assembly 3\n" + \
-                      "    4 4 4 4\n"
+                      "    4*4\n"
     assert output == expected_output
 
     comments           = {None: Comments(["ASSEMBLY ID"], "P00"), 0: Comments(inline="lattices")}
@@ -113,7 +113,7 @@ def test_assembly_write_to_string(assembly, lattice):
                                                 assembly_mpact_ids={assembly: 3})
     expected_output = ("  !ASSEMBLY ID\n"
                        "  assembly 3 !P00\n"
-                       "    4 4 4 4 !lattices\n")
+                       "    4*4 !lattices\n")
     assert output == expected_output
 
     commented_assembly.comments[1] = Comments()

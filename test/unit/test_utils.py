@@ -2,6 +2,7 @@ import pytest
 from math import isclose, pi, sqrt
 
 from mpactpy.utils import (
+    compress_repeats,
     equal_arc_length_ndivs,
     equal_thickness_ndivs,
     equal_thickness_regions,
@@ -34,6 +35,10 @@ def test_list_to_str():
 
     assert list_to_str(values) == "0.0005 0.0005"
     assert list_to_str([1.88514677844989], rel_tol=1e-9) == "1.885146778"
+    assert list_to_str(values, compress=True) == "2*0.0005"
+
+    with pytest.raises(AssertionError):
+        list_to_str(values, 8, compress=True)
 
 
 def test_num_to_str():
@@ -118,6 +123,13 @@ def test_expand_repeats():
         expand_repeats(["1.5*32"], 4)
     with pytest.raises(AssertionError, match="^line 4:"):
         expand_repeats(["3*"], 4)
+
+
+def test_compress_repeats():
+    tokens = ["1", "32", "32", "32", "T", "T", "-", "32", "32"] + ["5"] * 12
+    assert compress_repeats(tokens) == ["1", "3*32", "2*T", "-", "2*32", "12*5"]
+    assert expand_repeats(compress_repeats(tokens), 4) == tokens
+    assert compress_repeats([]) == []
 
 
 def test_to_float():

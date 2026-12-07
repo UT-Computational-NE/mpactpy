@@ -1,6 +1,42 @@
 from __future__ import annotations
-from typing import Dict, List, Tuple, Any, Optional
+from typing import Dict, List, Tuple, Any, Optional, Union
 from dataclasses import dataclass
+from functools import lru_cache
+from math import isclose
+import re
+from mpactpy.comments import Comments
+from mpactpy.deck import Block
+from mpactpy.utils import relative_round, ROUNDING_RELATIVE_TOLERANCE as TOL
+
+Token = Union[float, str]
+
+NUMERIC_TOKEN = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?")
+REPEAT_TOKEN  = re.compile(r"(\d+)\*(\S+)")
+
+
+@lru_cache(maxsize=1024)
+def _tokens(value: str) -> Tuple[Token, ...]:
+    tokens = []
+    for word in value.split():
+        repeat      = REPEAT_TOKEN.fullmatch(word)
+        count, word = (int(repeat[1]), repeat[2]) if repeat else (1, word)
+        token       = float(word.replace("d", "e").replace("D", "e")) if NUMERIC_TOKEN.fullmatch(word) else word
+        tokens.extend([token] * count)
+    return tuple(tokens)
+
+
+@lru_cache(maxsize=1024)
+def _rounded_tokens(value: str) -> Tuple[Token, ...]:
+    return tuple(relative_round(token, TOL) if isinstance(token, float) else token for token in _tokens(value))
+
+
+def _match(lhs: Any, rhs: Any) -> bool:
+    if lhs == rhs:
+        return True
+    if isinstance(lhs, float) and isinstance(rhs, float):
+        return isclose(lhs, rhs, rel_tol=TOL)
+    return (isinstance(lhs, tuple) and isinstance(rhs, tuple) and len(lhs) == len(rhs) and
+            all(map(_match, lhs, rhs)))
 
 
 class KeyValueBlock():
@@ -15,6 +51,9 @@ class KeyValueBlock():
     Card values are stored as the raw argument text and are not validated, leaving
     validation to MPACT itself.  Keyword look-ups are not case sensitive, but keywords
     are written as they were originally given.
+
+    Card values are compared token by token: `r*n` repeats are expanded, numbers
+    are compared within MPACTPy's tolerance, and all other tokens exactly.
 
     Comments describe the value on their line, so setting a card to a different value
     drops its comment unless a new comment is given or the comment is explicitly kept.
@@ -72,8 +111,9 @@ class KeyValueBlock():
     def __eq__(self, other: Any) -> bool:
         if self is other:
             return True
-        return (isinstance(other, KeyValueBlock) and
-                self.snapshot() == other.snapshot()
+        return (isinstance(other, KeyValueBlock)        and
+                self.name.lower() == other.name.lower() and
+                _match(self._cards(), other._cards())
                )
 
     def __hash__(self) -> int:
@@ -118,6 +158,39 @@ class KeyValueBlock():
             block.add(keyword, value)
         return block
 
+    @staticmethod
+    def from_block(block: Block) -> KeyValueBlock:
+        """ Method for creating a key/value block from a block of an MPACT input deck
+
+        The comments of the block name line become comment-only lines at the top of the
+        block.  A card that runs onto more lines is joined into one value, and the comments
+        of its continuation lines become comment-only lines before the card.
+
+        Parameters
+        ----------
+        block : Block
+            The block, as split by split_deck
+
+        Returns
+        -------
+        KeyValueBlock
+            The key/value block, with its cards and comments in order
+        """
+
+        key_value_block = KeyValueBlock(block.name)
+        pending         = KeyValueBlock._comment_lines(block.line.comments)
+        for card in block.cards:
+            pending += card.lines[0].comments.leading
+            for line in card.lines[1:]:
+                pending += KeyValueBlock._comment_lines(line.comments)
+            for text in pending:
+                key_value_block.add_comment(text)
+            pending = []
+            key_value_block.add(card.keyword, " ".join(card.tokens[1:]), card.lines[0].comments.inline)
+        for text in pending + block.trailing:
+            key_value_block.add_comment(text)
+        return key_value_block
+
     def get_all(self, keyword: str) -> List[str]:
         """ Method for getting the values of every card with a given keyword
 
@@ -134,22 +207,24 @@ class KeyValueBlock():
 
         return [entry.value for entry in self.entries if self._matches(entry, keyword)]
 
-    def snapshot(self) -> Tuple[str, Tuple[Tuple[str, str], ...]]:
+    def snapshot(self) -> Tuple[str, Tuple[Tuple[str, Tuple[Token, ...]], ...]]:
         """ Method for getting an immutable snapshot of the block's contents
 
         The snapshot contains only what equality compares: the block name and the
-        card keywords (both lower case, as MPACT is not case sensitive) and values.
-        Comments and comment-only lines are left out.  Later changes to the block do
-        not change a snapshot that has already been taken.
+        card keywords (both lower case, as MPACT is not case sensitive) and value tokens,
+        with numeric tokens rounded using `relative_round()`.  Comments and comment-only
+        lines are left out.  Later changes to the block do not change a snapshot that
+        has already been taken.
 
         Returns
         -------
-        Tuple[str, Tuple[Tuple[str, str], ...]]
-            The block name and the (keyword, value) pairs of its cards, in order
+        Tuple[str, Tuple[Tuple[str, Tuple[Token, ...]], ...]]
+            The block name and the (keyword, value tokens) pairs of its cards, in order
         """
 
         return (self.name.lower(),
-                tuple((entry.keyword.lower(), entry.value) for entry in self.entries if entry.keyword is not None))
+                tuple((entry.keyword.lower(), _rounded_tokens(entry.value))
+                      for entry in self.entries if entry.keyword is not None))
 
     def set(self,
             keyword:      str,
@@ -258,6 +333,10 @@ class KeyValueBlock():
             string += prefix + line + "\n"
         return string
 
+    def _cards(self) -> Tuple[Tuple[str, Tuple[Token, ...]], ...]:
+        return tuple((entry.keyword.lower(), _tokens(entry.value))
+                     for entry in self.entries if entry.keyword is not None)
+
     def _find(self, keyword: str) -> Optional[Entry]:
         return next((entry for entry in self.entries if self._matches(entry, keyword)), None)
 
@@ -266,8 +345,12 @@ class KeyValueBlock():
         return entry.keyword is not None and entry.keyword.lower() == keyword.lower()
 
     @staticmethod
+    def _comment_lines(comments: Comments) -> List[str]:
+        return comments.leading + ([] if comments.inline is None else [comments.inline])
+
+    @staticmethod
     def _check_card(keyword: str, value: str, comment: Optional[str]) -> None:
         assert len(keyword) > 0 and not any(c.isspace() for c in keyword), f"keyword = {keyword}"
-        assert not keyword.startswith("!"), f"keyword = {keyword}"
+        assert "!" not in keyword, f"keyword = {keyword}"
         assert "\n" not in value and "!" not in value, f"value = {value}"
         assert comment is None or "\n" not in comment, f"comment = {comment}"
