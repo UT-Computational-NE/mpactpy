@@ -9,7 +9,7 @@ import numpy as np
 import openmc
 
 from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written
-from mpactpy.deck import Card
+from mpactpy.deck import Card, Line
 from mpactpy.utils import atomic_mass, AVOGADRO, ROOM_TEMPERATURE, to_float, \
                           relative_round, ROUNDING_RELATIVE_TOLERANCE as TOL
 
@@ -669,22 +669,34 @@ class Material():
             raise NotImplementedError(f"line {number}: the -> <libname> input is not supported")
         assert "\\" in tokens, f"line {number}: expected the \\ delimiter"
         delimiter = tokens.index("\\")
-        header    = tokens[1:delimiter]
-        types     = {material_type: flags for flags, material_type in MPACT_MATERIAL_TYPES.items()}
-        assert len(header) >= 2 and header[0].isdecimal() and header[1].isdecimal() and int(header[1]) in types, \
-            f"line {number}: id and type = {header[:2]}, expected <id> <type>"
-        mpact_id, flags, header = int(header[0]), types[int(header[1])], header[2:]
 
-        name = None
-        if header and (header[0][0] == '"' or header[0][0].isalpha()):
-            name, header = header[0], header[1:]
+        mpact_id, inputs      = Material._read_header(tokens[1:delimiter], number)
+        composition, comments = Material._read_body(entries[delimiter + 1:], card)
+        composition_input     = "percents" if "percent_unit" in inputs else "number_densities"
+        try:
+            material = Material(**inputs, **{composition_input: composition}, comments=comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: {error}") from error
+        return mpact_id, material
+
+    @staticmethod
+    def _read_header(tokens: List[str], number: int) -> Tuple[int, Dict[str, Any]]:
+        types = {material_type: flags for flags, material_type in MPACT_MATERIAL_TYPES.items()}
+        assert len(tokens) >= 2 and tokens[0].isdecimal() and tokens[1].isdecimal() and int(tokens[1]) in types, \
+            f"line {number}: id and type = {tokens[:2]}, expected <id> <type>"
+        mpact_id, flags, tokens = int(tokens[0]), types[int(tokens[1])], tokens[2:]
+
+        name = f"MAT {mpact_id}"
+        if tokens and (tokens[0][0] == '"' or tokens[0][0].isalpha()):
+            name, tokens = tokens[0], tokens[1:]
             name         = name[1:-1] if len(name) > 1 and name[0] == name[-1] == '"' else name
         percent_unit = None
-        if header and header[-1].lower() in MPACT_PERCENT_TAGS:
-            percent_unit, header = MPACT_PERCENT_TAGS[header[-1].lower()], header[:-1]
-        assert len(header) in (0, 2, 4), f"line {number}: inputs = {header}, expected <value> <unit> pairs"
+        if tokens and tokens[-1].lower() in MPACT_PERCENT_TAGS:
+            percent_unit, tokens = MPACT_PERCENT_TAGS[tokens[-1].lower()], tokens[:-1]
+
+        assert len(tokens) in (0, 2, 4), f"line {number}: inputs = {tokens}, expected <value> <unit> pairs"
         values = {}
-        for value, unit in zip(header[::2], header[1::2]):
+        for value, unit in zip(tokens[::2], tokens[1::2]):
             assert unit.upper() == "G/CC" or unit.upper() in MPACT_TEMPERATURE_UNITS, \
                 f"line {number}: unit = {unit}, expected g/cc or a temperature unit"
             kind = "density" if unit.upper() == "G/CC" else "temperature"
@@ -694,12 +706,22 @@ class Material():
         density                       = values.get("density", (MPACT_DEFAULT_DENSITY, None))[0]
         assert density > 0., f"line {number}: density = {density}, expected > 0"
 
-        body = entries[delimiter + 1:]
-        assert body and len(body) % 2 == 0, f"line {number}: inputs after \\ = {len(body)}, expected <xsname> <num> pairs"
+        inputs = {"temperature":      temperature,
+                  "temperature_unit": temperature_unit,
+                  "mpact_specs":      Material.MPACTSpecs({}, *flags),
+                  "name":             name}
+        if percent_unit is not None:
+            inputs |= {"percent_unit": percent_unit, "density": density}
+        return mpact_id, inputs
+
+    @staticmethod
+    def _read_body(entries: List[Tuple[Line, str]], card: Card) -> Tuple[Dict[str, float], Dict[Optional[str], Comments]]:
+        assert entries and len(entries) % 2 == 0, \
+            f"line {card.number}: inputs after \\ = {len(entries)}, expected <xsname> <num> pairs"
         composition = {}
         comments    = {} if card.lines[0].comments == Comments() else {None: card.lines[0].comments}
-        seen        = {number}
-        for (line, xsname), (_, num) in zip(body[::2], body[1::2]):
+        seen        = {card.number}
+        for (line, xsname), (_, num) in zip(entries[::2], entries[1::2]):
             assert xsname.isdecimal() and int(xsname) in MPACT_ISOTOPE_NAMES, \
                 f"line {line.number}: isotope ID = {xsname}, expected an MPACT isotope ID"
             iso = MPACT_ISOTOPE_NAMES[int(xsname)]
@@ -708,20 +730,7 @@ class Material():
             if line.number not in seen and line.comments != Comments():
                 comments[iso] = line.comments
             seen.add(line.number)
-
-        try:
-            material = Material(temperature      = temperature,
-                                number_densities = None if percent_unit else composition,
-                                mpact_specs      = Material.MPACTSpecs({}, *flags),
-                                temperature_unit = temperature_unit,
-                                percents         = composition if percent_unit else None,
-                                percent_unit     = percent_unit or "at%",
-                                density          = density if percent_unit else None,
-                                name             = f"MAT {mpact_id}" if name is None else name,
-                                comments         = comments)
-        except AssertionError as error:
-            raise AssertionError(f"line {number}: {error}") from error
-        return mpact_id, material
+        return composition, comments
 
     def write_to_string(self, prefix: str = "", mpact_ids: Dict[int, int] = None) -> str:
         """ Method for writing the material to a string
