@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import re
 
 from mpactpy.comments import Comments
+from mpactpy.utils import FLOAT_PATTERN, REPEAT_PATTERN
 
 
 # The inputs of the GEOM block in the MPACT manual (§4.3)
@@ -174,4 +175,6 @@ def read_caseid(block: Block) -> Tuple[str, Optional[str]]:
 
 def _starts_card(block_name: str, token: str) -> bool:
     keywords = BLOCK_KEYWORDS.get(block_name.upper())
-    return token[0].isalpha() if keywords is None else token.lower() in keywords
+    if keywords is None:
+        return (token[0].isalnum() or token[0] in "_-") and not re.fullmatch(f"{REPEAT_PATTERN}|{FLOAT_PATTERN}", token)
+    return token.lower() in keywords
