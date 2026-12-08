@@ -26,6 +26,12 @@ AVOGADRO = openmc.data.AVOGADRO
 # Room Temperature in Kelvin
 ROOM_TEMPERATURE = 293.6
 
+# The pattern of a floating point number in an MPACT input deck
+FLOAT_PATTERN = r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?"
+
+# The pattern of a repeated token r*n in an MPACT input deck
+REPEAT_PATTERN = r"(\d+)\*([^*]+)"
+
 RadialDivisionType = Literal["equal_thickness", "equal_volume"]
 
 
@@ -313,7 +319,7 @@ def expand_repeats(tokens: List[str], number: int) -> List[str]:
         if "*" not in token:
             expanded.append(token)
             continue
-        match = re.fullmatch(r"(\d+)\*([^*]+)", token)
+        match = re.fullmatch(REPEAT_PATTERN, token)
         assert match, f"line {number}: token = {token}, expected r*n with an integer r"
         expanded += [match.group(2)] * int(match.group(1))
     return expanded
@@ -356,7 +362,7 @@ def to_float(token: str, number: int) -> float:
         The value of the token
     """
 
-    assert re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?", token), \
+    assert re.fullmatch(FLOAT_PATTERN, token), \
         f"line {number}: token = {token}, expected a floating point number"
     return float(token.replace("d", "e").replace("D", "e"))
 
@@ -485,7 +491,7 @@ def atomic_mass(name: str) -> float:
     Parameters
     ----------
     name : str
-        Isotope (e.g., 'U235') or element (e.g., 'U')
+        Isotope (e.g., 'U235') or element (e.g., 'U'), or its MPACT name (e.g., 'C_in_Graphite', 'Ag110m')
 
     Returns
     -------
@@ -499,6 +505,11 @@ def atomic_mass(name: str) -> float:
     """
 
     name = name.strip()
+
+    try:
+        return openmc.data.atomic_mass(name)
+    except KeyError:
+        name = re.sub(r"(?<=\d)m$", "", name.split("_")[0])
 
     try:
         return openmc.data.atomic_mass(name)
