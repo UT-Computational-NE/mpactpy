@@ -15,7 +15,7 @@ import numpy as np
 
 from mpactpy.material import Material
 from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written
-from mpactpy.deck import Card
+from mpactpy.deck import Card, Line
 from mpactpy.utils import relative_round, list_to_str, ROUNDING_RELATIVE_TOLERANCE as TOL, \
                           temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring, \
                           expand_repeats, to_float, to_int
@@ -351,7 +351,10 @@ class PinMesh(ABC):
 
     @staticmethod
     def read_from_card(card: Card) -> Tuple[str, PinMesh]:
-        """ Method for reading a pin mesh from a pinmesh card of an MPACT input deck
+        """ Method for reading a pin mesh from a pinmesh card of an MPACT input deck, the inverse of write_to_string
+
+        The card may run onto more lines.  The comments of its continuation lines become comment-only
+        lines above the card.
 
         Parameters
         ----------
@@ -364,40 +367,51 @@ class PinMesh(ABC):
             The pin mesh name, as written, and the pin mesh
         """
 
-        number = card.number
-        items  = [(token, line.number) for line in card.lines for token in line.tokens]
-        tokens = [token for token, _ in items]
-        assert card.keyword.lower() == "pinmesh", f"line {number}: expected pinmesh, found {card.keyword}"
-        assert len(tokens) > 2, f"line {number}: expected a pinmesh name and type"
-        name = tokens[1]
+        number  = card.number
+        entries = [(line, token) for line in card.lines for token in line.tokens]
 
+        name, mesh_type       = PinMesh._read_header([token for _, token in entries[:3]], number)
+        vals, ndivs, comments = PinMesh._read_body(entries[3:], mesh_type, card)
+        try:
+            if mesh_type == "rec":
+                pinmesh = RectangularPinMesh(*vals, *ndivs, comments)
+            else:
+                r, bounds, zvals = vals
+                pinmesh = GeneralCylindricalPinMesh(r, *bounds, zvals, *ndivs, comments)
+        except (AssertionError, ValueError) as error:
+            raise type(error)(f"line {number}: {error}") from error
+        return name, pinmesh
+
+    @staticmethod
+    def _read_header(tokens: List[str], number: int) -> Tuple[str, str]:
+        assert tokens[0].lower() == "pinmesh", f"line {number}: expected pinmesh, found {tokens[0]}"
+        assert len(tokens) == 3, f"line {number}: expected a pinmesh name and type"
         mesh_type = tokens[2].lower()
         if mesh_type not in ("rec", "gcyl"):
             raise NotImplementedError(f"line {number}: pinmesh type {tokens[2]} is not supported")
+        return tokens[1], mesh_type
 
+    @staticmethod
+    def _read_body(entries:   List[Tuple[Line, str]],
+                   mesh_type: str,
+                   card:      Card) -> Tuple[List[List[float]], List[List[int]], Dict[Optional[int], Comments]]:
         lists = [[]]
-        for token, line_number in items[3:]:
+        for line, token in entries:
             for i, value in enumerate(token.split("/")):
                 if i > 0:
                     lists.append([])
-                lists[-1] += [(repeat, line_number) for repeat in expand_repeats(value.split(), line_number)]
-        assert len(lists) == 6, f"line {number}: found {len(lists)} lists, expected 6"
-        vals  = [[to_float(*value) for value in values] for values in lists[:3]]
-        ndivs = [[to_int(*value) for value in values] for values in lists[3:]]
+                lists[-1] += [(line, repeat) for repeat in expand_repeats(value.split(), line.number)]
+        assert len(lists) == 6, f"line {card.number}: found {len(lists)} lists, expected 6"
+        vals  = [[to_float(token, line.number) for line, token in values] for values in lists[:3]]
+        ndivs = [[to_int(token, line.number) for line, token in values] for values in lists[3:]]
+        assert mesh_type == "rec" or len(vals[1]) == 4, \
+            f"line {card.number}: bounds = {vals[1]}, expected xMin xMax yMin yMax"
 
         first    = card.lines[0].comments
         leading  = first.leading + [text for line in card.lines[1:]
                                     for text in line.comments.leading + [line.comments.inline] if text is not None]
         comments = {None: Comments(leading, first.inline)} if leading or first.inline is not None else {}
-
-        try:
-            if mesh_type == "rec":
-                return name, RectangularPinMesh(*vals, *ndivs, comments)
-            r, bounds, zvals = vals
-            assert len(bounds) == 4, f"bounds = {bounds}, expected xMin xMax yMin yMax"
-            return name, GeneralCylindricalPinMesh(r, *bounds, zvals, *ndivs, comments)
-        except (AssertionError, ValueError) as error:
-            raise type(error)(f"line {number}: {error}") from error
+        return vals, ndivs, comments
 
     @abstractmethod
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[PinMesh, List[int]]:
