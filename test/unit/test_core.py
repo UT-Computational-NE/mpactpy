@@ -270,10 +270,10 @@ def test_core_from_card(core, assembly, material, unequal_material):
     rodded = Core([[assembly, assembly, assembly], [None, assembly, None]], crd_bank=[["A", None, "ABC"], [None, None, None]])
     assert read_core(rodded.write_to_string("  ", {assembly: 3}), {"3": assembly}) == rodded
     assert read_core("  core\n  3 3 3\n  3\n  CRD_BANK 360 !banks\n  A - ABC\n  - !none\n", {"3": assembly}) == rodded
-    read = read_core("  core\n  - - - -\n  - 3 3 3 !M\n  - - 3 -\n"
-                     "  crd_bank\n  - - - -\n  - A - ABC\n  - - - -\n", {"3": assembly})
+    read = read_core("  core\n  - - - - -\n  - 3 3 3 -\n  - - 3 - - !M\n  - - - - -\n"
+                     "  crd_bank\n  - - - - -\n  - A - ABC -\n  - - - - -\n  - - - - -\n", {"3": assembly})
     assert read == rodded
-    assert read.comments == {0: Comments(inline="M")}
+    assert read.comments == {1: Comments(inline="M")}
 
     sliced = assembly.get_axial_slice(0.0, 4.5)
     assert read_core("  core\n  3\n", {"3": sliced}, mod_dim="  MOD_DIM 4.0000000001 4.0d0 3.0 1.5 3.0\n") == Core([[sliced]])
@@ -309,6 +309,7 @@ def test_core_from_card(core, assembly, material, unequal_material):
                        ("  core\n  !inside\n  3\n",                           5),
                        ("  core\n  3 3 3\n\n  3\n",                           6),
                        ("  core\n  - - - !top\n  3 3 3\n  - 3 -\n",         4),
+                       ("  core\n  3 3 3\n  - 3 -\n  - - - !bot\n",         6),
                        ("  core 90\n  3 3\n  3\n  crd_bank\n  A B\n  C\n",     6),
                        ("  core\n  3 3 3\n  3\n  crd_bank 90\n  A\n  -\n",    6),
                        ("  core\n  3 3 3\n  3\n  crd_bank\n  A\n",            6),
