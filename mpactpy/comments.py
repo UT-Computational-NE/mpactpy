@@ -80,3 +80,24 @@ def assert_keys_written(comments: Dict[Any, Comments], lines: Collection[Any]) -
 
     assert all(key is None or key in lines for key in comments), \
         f"comments = {comments}, expected keys None or {list(lines)}"
+
+
+def join_comments(comments: List[Comments]) -> Dict[Any, Comments]:
+    """ Function for joining the comments of the lines a card was read from into the comments of its card line
+
+    The comments of the continuation lines become comment-only lines above the card line.
+
+    Parameters
+    ----------
+    comments : List[Comments]
+        The comments of each line the card was read from, in order
+
+    Returns
+    -------
+    Dict[Any, Comments]
+        The comments of the card line (key: None), or no comments if there are none
+    """
+
+    first   = comments[0]
+    leading = first.leading + [text for line in comments[1:] for text in line.leading + [line.inline] if text is not None]
+    return {None: Comments(leading, first.inline)} if leading or first.inline is not None else {}
