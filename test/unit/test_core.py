@@ -261,7 +261,7 @@ def test_core_from_card(core, assembly, material, unequal_material):
                          {"3": assembly})
     assert read.comments == comments
 
-    assert read_core("  core 360\n  - 3 -\n  3*3\n  - 3 -\n", {"3": assembly}) == Core(core.assembly_map, "360")
+    assert read_core("  CORE 360\n  3\n  3*3\n  3\n", {"3": assembly}) == Core(core.assembly_map, "360")
     assert read_core("  core\n  3 3 3 3\n  3 3\n  3\n", {"3": assembly}).assembly_map == \
            [[assembly, assembly, assembly, assembly], [None, assembly, assembly, None], [None, None, assembly, None]]
     assert read_core("  core 90 cent\n  0003 0003\n  0003\n", {"0003": assembly}) == \
@@ -270,10 +270,11 @@ def test_core_from_card(core, assembly, material, unequal_material):
     rodded = Core([[assembly, assembly, assembly], [None, assembly, None]], crd_bank=[["A", None, "ABC"], [None, None, None]])
     assert read_core(rodded.write_to_string("  ", {assembly: 3}), {"3": assembly}) == rodded
     assert read_core("  core\n  3 3 3\n  3\n  crd_bank 360 !banks\n  A - ABC\n  - !none\n", {"3": assembly}) == rodded
+    assert read_core("  core 90\n  3 3\n  3\n  crd_bank\n  A B\n  C\n", {"3": assembly}).crd_bank == [["A", "B"], ["C", None]]
 
     sliced = assembly.get_axial_slice(0.0, 4.5)
     assert read_core("  core\n  3\n", {"3": sliced}, mod_dim="  mod_dim 4.0 4.0d0 3.0 1.5 3.0\n") == Core([[sliced]])
-    for mod_dim in ["5.0 4.0 3.0 1.5", "4.0 5.0 3.0 1.5", "4.0 4.0 3.0 1.5 2.0", "4.0 4.0 3.0", "4.0 4.0"]:
+    for mod_dim in ["5.0 4.0 3.0 1.5", "4.0 5.0 3.0 1.5", "4.0 4.0 3.0 1.5 2.0", "4.0 4.0 3.0", "4.0 4.0", "4.0"]:
         with pytest.raises(AssertionError, match="^line 2: mod_dim"):
             read_core("  core\n  3\n", {"3": sliced}, mod_dim=f"  mod_dim {mod_dim}\n")
 
@@ -295,7 +296,6 @@ def test_core_from_card(core, assembly, material, unequal_material):
                        ("  core\n  3 3 3\n  03\n",                            5),
                        ("  core\n  !inside\n  3\n",                           5),
                        ("  core\n  3 3 3\n\n  3\n",                           6),
-                       ("  core\n  3\n  3*3 3\n",                             5),
                        ("  core\n  3 - 3\n",                                  3),
                        ("  core\n  3 3 3\n  3\n  crd_bank 90\n  A\n  -\n",    6),
                        ("  core\n  3 3 3\n  3\n  crd_bank\n  A\n",            6),
@@ -304,9 +304,9 @@ def test_core_from_card(core, assembly, material, unequal_material):
                        ("  core\n  3 3 3\n  3\n  crd_bank\n  - - - -\n  -\n", 7)]:
         with pytest.raises(AssertionError, match=f"^line {line}:"):
             read_core(text, {"3": assembly})
-    for text in ["8 2*7 / 7 / 38.1 960", "8 7 / 38.1 960", "8 / 7 / 38.1 960 / top / x", "8 / 7 7 / 38.1 960",
+    for text in ["8 2*7 / 7 / 38.1 960", "8 / 7", "8 / 7 / 38.1 960 / top / x", "8 / 7 7 / 38.1 960",
                  "8 / 7 / 38.1", "8 / 7 / 38.1 960 /", "8 / 7 / 38.1 960 / up", "8 / 7 / 38.1 960 / top bottom",
-                 "9 / 7 / 38.1 960", "8 / 7 / 0.0 960", "8 / 7 / 38.1 960.0", "/ 7 / 38.1 960"]:
+                 "9 / 7 / 38.1 960", "8 / 7 / 0.0 960", "8 / 7 / 38.1 960.0", "/ 7 / 38.1 960", "8 / 7 / inf 960"]:
         with pytest.raises(AssertionError, match="^line 2:"):
             read_crd_specs(f"  crd_specs {text}\n", materials)
     with pytest.raises(AssertionError, match="^line 2:"):

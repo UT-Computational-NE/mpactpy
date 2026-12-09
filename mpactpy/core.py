@@ -219,7 +219,10 @@ class Core():  # pylint: disable=too-many-public-methods
             assert len(lists) in (3, 4), f"line {number}: found {len(lists)} lists, expected 3 or 4"
             assert len(lists[1]) == 1, f"line {number}: swap material = {lists[1]}, expected one material ID"
             assert len(lists[2]) == 2, f"line {number}: found {lists[2]}, expected <travel_distance> <max_steps>"
-            assert len(lists) == 3 or (len(lists[3]) == 1 and lists[3][0][0].upper() in ("T", "B")), \
+            withdraw = None
+            if len(lists) == 4 and len(lists[3]) == 1:
+                withdraw = {"T": "top", "B": "bottom"}.get(lists[3][0][0].upper())
+            assert len(lists) == 3 or withdraw is not None, \
                 f"line {number}: withdraw = {lists[3]}, expected one word starting with t or b"
 
             ids = [to_int(token, number) for token in lists[0] + lists[1]]
@@ -227,7 +230,6 @@ class Core():  # pylint: disable=too-many-public-methods
                 assert mpact_id in materials, f"line {number}: material {mpact_id} is not defined"
             travel_distance = to_float(lists[2][0], number)
             max_steps       = to_int(lists[2][1], number)
-            withdraw        = None if len(lists) == 3 else "top" if lists[3][0][0].upper() == "T" else "bottom"
             try:
                 return Core.CrdSpecs([materials[mpact_id] for mpact_id in ids[:-1]], materials[ids[-1]],
                                      travel_distance, max_steps, withdraw)
@@ -496,7 +498,7 @@ class Core():  # pylint: disable=too-many-public-methods
         crd_bank : Optional[Card]
             The crd_bank card, whose comments are dropped
         crd_specs : Optional[CrdSpecs]
-            The control rod specifications
+            The control rod specifications, as read by CrdSpecs.from_card
 
         Returns
         -------
@@ -507,13 +509,14 @@ class Core():  # pylint: disable=too-many-public-methods
         number  = card.number
         options = card.lines[0].tokens[1:]
         assert card.keyword.lower() == "core", f"line {number}: expected core, found {card.keyword}"
-        assert len(options) <= 2 and options[:1] in ([], ["360"], ["90"]) and \
+        assert len(options) <= 2                               and \
+               options[:1] in ([], ["360"], ["90"])             and \
                (len(options) < 2 or options[1].upper() in ("EDGE", "CENT")), \
             f"line {number}: options = {options}, expected [360|90] [EDGE|CENT]"
         assert len(card.lines) > 1, f"line {number}: expected an assembly map"
         symmetry_opt, quarter_sym_opt = (options + ["", ""])[:2]
 
-        width = max(len(line.tokens) for line in card.lines[1:])
+        width = max(len(expand_repeats(line.tokens, line.number)) for line in card.lines[1:])
         names = Core._read_map(card, width, symmetry_opt)
         for line, row in zip(card.lines[1:], names):
             for name in row:
@@ -534,12 +537,18 @@ class Core():  # pylint: disable=too-many-public-methods
         except AssertionError as error:
             raise AssertionError(f"line {number}: {error}") from error
 
-        values = [to_float(token, mod_dim.number) for token in mod_dim.tokens[1:]]
-        assert len(values) >= 3 and isclose(values[0], core.mod_dim['X']) and isclose(values[1], core.mod_dim['Y']) and \
-               all(any(isclose(z, value) for z in core.mod_dim['Z']) for value in values[2:]) and \
-               all(any(isclose(z, value) for value in values[2:]) for z in core.mod_dim['Z']), \
-            f"line {mod_dim.number}: mod_dim = {mod_dim.tokens[1:]}, expected the core's {core.mod_dim}"
+        Core._check_mod_dim(mod_dim, core.mod_dim)
         return core
+
+    @staticmethod
+    def _check_mod_dim(card: Card, mod_dim: Assembly.ModDim) -> None:
+        dimensions = [to_float(token, card.number) for token in card.tokens[1:]]
+        assert len(dimensions) >= 3                                                        and \
+               isclose(dimensions[0], mod_dim['X'])                                        and \
+               isclose(dimensions[1], mod_dim['Y'])                                        and \
+               all(any(isclose(z, dz) for z in mod_dim['Z']) for dz in dimensions[2:])     and \
+               all(any(isclose(z, dz) for dz in dimensions[2:]) for z in mod_dim['Z']), \
+            f"line {card.number}: mod_dim = {card.tokens[1:]}, expected the core's {mod_dim}"
 
     @staticmethod
     def _read_map(card: Card, width: int, symmetry_opt: SymmetryOption) -> List[List[Optional[str]]]:
