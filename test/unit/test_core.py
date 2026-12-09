@@ -269,11 +269,14 @@ def test_core_from_card(core, assembly, material, unequal_material):
 
     rodded = Core([[assembly, assembly, assembly], [None, assembly, None]], crd_bank=[["A", None, "ABC"], [None, None, None]])
     assert read_core(rodded.write_to_string("  ", {assembly: 3}), {"3": assembly}) == rodded
-    assert read_core("  core\n  3 3 3\n  3\n  crd_bank 360 !banks\n  A - ABC\n  - !none\n", {"3": assembly}) == rodded
-    assert read_core("  core 90\n  3 3\n  3\n  crd_bank\n  A B\n  C\n", {"3": assembly}).crd_bank == [["A", "B"], ["C", None]]
+    assert read_core("  core\n  3 3 3\n  3\n  CRD_BANK 360 !banks\n  A - ABC\n  - !none\n", {"3": assembly}) == rodded
+    read = read_core("  core\n  - - - -\n  - 3 3 3 !M\n  - - 3 -\n"
+                     "  crd_bank\n  - - - -\n  - A - ABC\n  - - - -\n", {"3": assembly})
+    assert read == rodded
+    assert read.comments == {0: Comments(inline="M")}
 
     sliced = assembly.get_axial_slice(0.0, 4.5)
-    assert read_core("  core\n  3\n", {"3": sliced}, mod_dim="  mod_dim 4.0 4.0d0 3.0 1.5 3.0\n") == Core([[sliced]])
+    assert read_core("  core\n  3\n", {"3": sliced}, mod_dim="  MOD_DIM 4.0000000001 4.0d0 3.0 1.5 3.0\n") == Core([[sliced]])
     for mod_dim in ["5.0 4.0 3.0 1.5", "4.0 5.0 3.0 1.5", "4.0 4.0 3.0 1.5 2.0", "4.0 4.0 3.0", "4.0 4.0", "4.0"]:
         with pytest.raises(AssertionError, match="^line 2: mod_dim"):
             read_core("  core\n  3\n", {"3": sliced}, mod_dim=f"  mod_dim {mod_dim}\n")
@@ -287,8 +290,17 @@ def test_core_from_card(core, assembly, material, unequal_material):
            Core.CrdSpecs([unequal_material, material, material], material, 38.1, 960, "bottom")
     assert read_crd_specs("  crd_specs 8 / 7 / 38.1 960\n", materials).withdraw is None
 
-    with pytest.raises(AssertionError, match="^line 2:"):
-        Core.from_card(split_deck("GEOM\n  pin 1 1 / 1\n")[0].cards[0], None, {"3": assembly})
+    pin, mod_dim, core_card = split_deck("GEOM\n  pin 1 1 / 1\n  mod_dim 4.0 4.0 3.0\n  core\n  3\n")[0].cards
+    with pytest.raises(AssertionError, match="^line 2: expected core"):
+        Core.from_card(pin, mod_dim, {"3": assembly})
+    with pytest.raises(AssertionError, match="^line 2: expected crd_bank"):
+        Core.from_card(core_card, mod_dim, {"3": assembly}, crd_bank=pin)
+    with pytest.raises(AssertionError, match="^line 2: expected mod_dim"):
+        Core.from_card(core_card, pin, {"3": assembly})
+    with pytest.raises(AssertionError, match="^line 3: assembly_map has an empty position"):
+        read_core("  core\n  3 - 3\n", {"3": assembly})
+    with pytest.raises(AssertionError, match="^line 3: expected an assembly"):
+        read_core("  core\n  - -\n", {"3": assembly})
     for text, line in [("  core 45\n  3\n",                                   3),
                        ("  core 90 MID\n  3\n",                               3),
                        ("  core 360 EDGE 3\n  3\n",                           3),
@@ -296,11 +308,12 @@ def test_core_from_card(core, assembly, material, unequal_material):
                        ("  core\n  3 3 3\n  03\n",                            5),
                        ("  core\n  !inside\n  3\n",                           5),
                        ("  core\n  3 3 3\n\n  3\n",                           6),
-                       ("  core\n  3 - 3\n",                                  3),
+                       ("  core\n  - - - !top\n  3 3 3\n  - 3 -\n",         4),
+                       ("  core 90\n  3 3\n  3\n  crd_bank\n  A B\n  C\n",     6),
                        ("  core\n  3 3 3\n  3\n  crd_bank 90\n  A\n  -\n",    6),
                        ("  core\n  3 3 3\n  3\n  crd_bank\n  A\n",            6),
                        ("  core\n  3 3 3\n  3\n  crd_bank\n  A\n  !c\n  -\n", 9),
-                       ("  core\n  3 3 3\n  3\n  crd_bank\n  - - -\n  A A\n", 3),
+                       ("  core\n  3 3 3\n  3\n  crd_bank\n  - - -\n  A A\n", 8),
                        ("  core\n  3 3 3\n  3\n  crd_bank\n  - - - -\n  -\n", 7)]:
         with pytest.raises(AssertionError, match=f"^line {line}:"):
             read_core(text, {"3": assembly})

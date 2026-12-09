@@ -324,7 +324,7 @@ class Core():  # pylint: disable=too-many-public-methods
 
         self._cached_hash = None
 
-        assert is_rectangular(assembly_map)
+        assert is_rectangular(assembly_map), f"assembly_map row lengths = {[len(row) for row in assembly_map]}, expected equal"
 
         self._symmetry_opt    = symmetry_opt
         self._quarter_sym_opt = quarter_sym_opt
@@ -342,13 +342,16 @@ class Core():  # pylint: disable=too-many-public-methods
 
         self._assemblies = unique(assembly for row in self.assembly_map for assembly in row if assembly)
 
-        assert len(self.assemblies) > 0
+        assert len(self.assemblies) > 0, "assembly_map has no assemblies"
 
-        assert all(isclose(assembly.mod_dim['X'], self.mod_dim['X']) for assembly in self.assemblies)
-        assert all(isclose(assembly.mod_dim['Y'], self.mod_dim['Y']) for assembly in self.assemblies)
-        assert self._assembly_map_is_radially_internally_continuous()
+        assert all(isclose(assembly.mod_dim['X'], self.mod_dim['X']) for assembly in self.assemblies) and \
+               all(isclose(assembly.mod_dim['Y'], self.mod_dim['Y']) for assembly in self.assemblies), \
+            "assembly mod_dim X or Y differ, expected equal"
+        assert self._assembly_map_is_radially_internally_continuous(), \
+            "assembly_map has an empty position inside its boundary or unequal pitches along a row or column"
 
-        assert all(isclose(assembly.height, self.assemblies[0].height) for assembly in self.assemblies if assembly)
+        assert all(isclose(assembly.height, self.assemblies[0].height) for assembly in self.assemblies if assembly), \
+            "assembly heights differ, expected equal"
         if not self._assemblies_have_same_axial_meshing():
             self._unionize_axial_mesh(min_thickness)
 
@@ -509,8 +512,8 @@ class Core():  # pylint: disable=too-many-public-methods
         number  = card.number
         options = card.lines[0].tokens[1:]
         assert card.keyword.lower() == "core", f"line {number}: expected core, found {card.keyword}"
-        assert len(options) <= 2                               and \
-               options[:1] in ([], ["360"], ["90"])             and \
+        assert len(options) <= 2                                and \
+               options[:1] in ([], ["360"], ["90"])              and \
                (len(options) < 2 or options[1].upper() in ("EDGE", "CENT")), \
             f"line {number}: options = {options}, expected [360|90] [EDGE|CENT]"
         assert len(card.lines) > 1, f"line {number}: expected an assembly map"
@@ -522,18 +525,23 @@ class Core():  # pylint: disable=too-many-public-methods
             for name in row:
                 assert name is None or name in assemblies, f"line {line.number}: assembly {name} is not defined"
 
-        labels = None
-        if crd_bank is not None:
-            assert crd_bank.lines[0].tokens[1:] in ([], ["360"]), \
-                f"line {crd_bank.number}: options = {crd_bank.lines[0].tokens[1:]}, expected [360]"
-            labels = Core._read_map(crd_bank, width, symmetry_opt)
-            assert len(labels) == len(names), f"line {crd_bank.number}: rows = {len(labels)}, expected {len(names)}"
+        labels = None if crd_bank is None else Core._read_crd_bank(crd_bank, names, symmetry_opt)
 
-        comments = {key: line.comments for key, line in zip([None, *range(len(names))], card.lines)
+        rows = [i for i, row in enumerate(names) if any(name is not None for name in row)]
+        cols = [j for j in range(width) if any(row[j] is not None for row in names)]
+        assert rows, f"line {number}: expected an assembly"
+        for i, line in enumerate(card.lines[1:]):
+            assert rows[0] <= i <= rows[-1] or line.comments == Comments(), \
+                f"line {line.number}: comment on an empty edge row, which is not written"
+        def trim(core_map: List[List[Optional[str]]]) -> List[List[Optional[str]]]:
+            return [row[cols[0]:cols[-1]+1] for row in core_map[rows[0]:rows[-1]+1]]
+
+        comments = {key: line.comments for key, line in zip([None, *range(-rows[0], len(names))], card.lines)
                     if line.comments != Comments()}
         try:
-            core = Core([[None if name is None else assemblies[name] for name in row] for row in names],
-                        symmetry_opt, quarter_sym_opt.upper(), comments=comments, crd_bank=labels, crd_specs=crd_specs)
+            core = Core([[None if name is None else assemblies[name] for name in row] for row in trim(names)],
+                        symmetry_opt, quarter_sym_opt.upper(), comments=comments,
+                        crd_bank=None if labels is None else trim(labels), crd_specs=crd_specs)
         except AssertionError as error:
             raise AssertionError(f"line {number}: {error}") from error
 
@@ -541,14 +549,31 @@ class Core():  # pylint: disable=too-many-public-methods
         return core
 
     @staticmethod
-    def _check_mod_dim(card: Card, mod_dim: Assembly.ModDim) -> None:
-        dimensions = [to_float(token, card.number) for token in card.tokens[1:]]
-        assert len(dimensions) >= 3                                                        and \
-               isclose(dimensions[0], mod_dim['X'])                                        and \
-               isclose(dimensions[1], mod_dim['Y'])                                        and \
-               all(any(isclose(z, dz) for z in mod_dim['Z']) for dz in dimensions[2:])     and \
-               all(any(isclose(z, dz) for dz in dimensions[2:]) for z in mod_dim['Z']), \
-            f"line {card.number}: mod_dim = {card.tokens[1:]}, expected the core's {mod_dim}"
+    def _read_crd_bank(card: Card, names: List[List[Optional[str]]], symmetry_opt: SymmetryOption) \
+            -> List[List[Optional[str]]]:
+        number = card.number
+        assert card.keyword.lower() == "crd_bank", f"line {number}: expected crd_bank, found {card.keyword}"
+        assert symmetry_opt != "90", f"line {number}: crd_bank with a 90 core, expected 360 or no core symmetry"
+        assert card.lines[0].tokens[1:] in ([], ["360"]), \
+            f"line {number}: options = {card.lines[0].tokens[1:]}, expected [360]"
+        labels = Core._read_map(card, len(names[0]), symmetry_opt)
+        assert len(labels) == len(names), f"line {number}: rows = {len(labels)}, expected {len(names)}"
+        for line, row, assemblies in zip(card.lines[1:], labels, names):
+            assert all(label is None or name is not None for label, name in zip(row, assemblies)), \
+                f"line {line.number}: crd_bank row = {row}, expected '-' wherever there is no assembly"
+        return labels
+
+    @staticmethod
+    def _check_mod_dim(card: Card, expected: Assembly.ModDim) -> None:
+        number = card.number
+        assert card.keyword.lower() == "mod_dim", f"line {number}: expected mod_dim, found {card.keyword}"
+        dimensions = [to_float(token, number) for token in card.tokens[1:]]
+        assert len(dimensions) >= 3                                                       and \
+               isclose(dimensions[0], expected['X'])                                      and \
+               isclose(dimensions[1], expected['Y'])                                      and \
+               all(any(isclose(z, dz) for z in expected['Z']) for dz in dimensions[2:])   and \
+               all(any(isclose(z, dz) for dz in dimensions[2:]) for z in expected['Z']), \
+            f"line {number}: mod_dim = {card.tokens[1:]}, expected the core's {expected}"
 
     @staticmethod
     def _read_map(card: Card, width: int, symmetry_opt: SymmetryOption) -> List[List[Optional[str]]]:
