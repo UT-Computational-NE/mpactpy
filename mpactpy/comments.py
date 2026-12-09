@@ -48,25 +48,6 @@ def write_line(prefix: str, line: str, comments: Optional[Comments]) -> str:
     return string + prefix + line + inline + "\n"
 
 
-def fold_comments(comments: List[Comments]) -> Comments:
-    """ Function for folding the comments of a line that runs onto more lines into the comments of its first line
-
-    Parameters
-    ----------
-    comments : List[Comments]
-        The comments of each of the lines, in order
-
-    Returns
-    -------
-    Comments
-        The comments of the first line, with the comments of the other lines as comment-only lines above it
-    """
-
-    leading = comments[0].leading + [text for line in comments[1:]
-                                     for text in line.leading + [line.inline] if text is not None]
-    return Comments(leading, comments[0].inline)
-
-
 def drop_inline(comments: Dict[Any, Comments]) -> Dict[Any, Comments]:
     """ Function for dropping the inline comment of a card line, as when the line's value changes
 

@@ -190,7 +190,9 @@ class Lattice():
     def from_card(card: Card, modules: Dict[str, Module]) -> Tuple[str, Lattice]:
         """ Method for reading a lattice from a `lattice` card of an MPACT input deck, the inverse of write_to_string
 
-        The comments of the `lattice` line are keyed by None, and those of each row by the row index.
+        The rows must be on the ny lines directly below the `lattice` line, as MPACT reads them.  Module
+        names are looked up case-insensitively.  The comments of the `lattice` line are keyed by None, and
+        those of each row by the row index.
 
         Parameters
         ----------
@@ -213,13 +215,16 @@ class Lattice():
         assert nx > 0 and ny > 0, f"line {number}: nx, ny = {nx}, {ny}, expected positive integers"
         assert len(rows) == ny, f"line {number}: lattice {name} has {len(rows)} rows, expected ny = {ny}"
 
+        modules    = {key.upper(): module for key, module in modules.items()}
         module_map = []
-        for line in rows:
+        for i, line in enumerate(rows):
+            assert line.number == number + i + 1, \
+                f"line {line.number}: expected row {i + 1} of lattice {name} on line {number + i + 1}"
             tokens = expand_repeats(line.tokens, line.number)
             assert len(tokens) == nx, f"line {line.number}: lattice {name} row has {len(tokens)} modules, expected nx = {nx}"
             for token in tokens:
-                assert token in modules, f"line {line.number}: module {token} of lattice {name} is not defined"
-            module_map.append([modules[token] for token in tokens])
+                assert token.upper() in modules, f"line {line.number}: module {token} of lattice {name} is not defined"
+            module_map.append([modules[token.upper()] for token in tokens])
 
         comments = {key: line.comments for key, line in zip([None, *range(ny)], card.lines) if line.comments != Comments()}
         try:

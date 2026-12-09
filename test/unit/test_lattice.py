@@ -125,7 +125,7 @@ def read_lattice(text, modules):
     return Lattice.from_card(split_deck("GEOM\n" + text)[0].cards[0], modules)
 
 def test_lattice_from_card(module, unequal_module, module_2D):
-    comments = {None: Comments(["LATTICE  ID  NX NY"], "P00"), 1: Comments(["row 2"], "S")}
+    comments = {None: Comments(["LATTICE  ID  NX NY"], "P00"), 1: Comments(inline="S")}
     lattice  = Lattice([[module, unequal_module],
                         [unequal_module, unequal_module]], comments)
     output   = lattice.write_to_string(prefix="  ", module_mpact_ids={module: 7, unequal_module: 8},
@@ -136,8 +136,8 @@ def test_lattice_from_card(module, unequal_module, module_2D):
     assert read.module_map[0][0] is module
     assert read.comments == comments
 
-    name, read = read_lattice("  Lattice 0100 3 2 !top\n    0000 2*0001\n    3*0000\n",
-                              {"0000": module, "0001": unequal_module})
+    name, read = read_lattice("  Lattice 0100 3 2 !top\n    0000 2*Fuel\n    3*0000\n",
+                              {"0000": module, "fUEL": unequal_module})
     assert name == "0100"
     assert read == Lattice([[module, unequal_module, unequal_module],
                             [module, module, module]])
@@ -157,6 +157,8 @@ def test_lattice_from_card(module, unequal_module, module_2D):
         read_lattice("  lattice 1 2 2\n    7 7\n    7 2*7\n", {"7": module})
     with pytest.raises(AssertionError, match="^line 4: module 9 of lattice 1 is not defined"):
         read_lattice("  lattice 1 2 2\n    7 7\n    7 9\n", {"7": module})
+    with pytest.raises(AssertionError, match="^line 5: expected row 2 of lattice 1 on line 4"):
+        read_lattice("  lattice 1 1 2\n    7\n  !between\n    7\n", {"7": module})
     with pytest.raises(AssertionError, match="^line 2: lattice 1: modules have different X pitches"):
         read_lattice("  lattice 1 2 1\n    7 8\n", {"7": module, "8": module_2D})
 
