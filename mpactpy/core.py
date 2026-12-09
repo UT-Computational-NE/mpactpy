@@ -13,8 +13,10 @@ from mpactpy.module import Module
 from mpactpy.lattice import Lattice
 from mpactpy.assembly import Assembly
 from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.deck import Card
 from mpactpy.utils import list_to_str, num_to_str, relative_round, unique_instances, is_rectangular, unique, \
-                          process_parallel_work, build_material_sharing_map, ROUNDING_RELATIVE_TOLERANCE as TOL
+                          process_parallel_work, build_material_sharing_map, expand_repeats, to_float, to_int, \
+                          ROUNDING_RELATIVE_TOLERANCE as TOL
 
 
 class Core():  # pylint: disable=too-many-public-methods
@@ -191,6 +193,46 @@ class Core():  # pylint: disable=too-many-public-methods
             if self.withdraw is not None:
                 string += f" / {self.withdraw}"
             return string + "\n"
+
+        @staticmethod
+        def from_card(card: Card, materials: Dict[int, Material]) -> Core.CrdSpecs:
+            """ Method for reading the control rod specifications from a crd_specs card of an MPACT input deck
+
+            This is the inverse of write_to_string.  The card's comments are dropped.
+
+            Parameters
+            ----------
+            card : Card
+                The crd_specs card, as split by split_deck
+            materials : Dict[int, Material]
+                The materials, keyed by their MPACT IDs
+
+            Returns
+            -------
+            CrdSpecs
+                The control rod specifications
+            """
+
+            number = card.number
+            lists  = [values.split() for values in " ".join(card.tokens[1:]).split("/")]
+            assert card.keyword.lower() == "crd_specs", f"line {number}: expected crd_specs, found {card.keyword}"
+            assert len(lists) in (3, 4), f"line {number}: found {len(lists)} lists, expected 3 or 4"
+            assert len(lists[1]) == 1, f"line {number}: swap material = {lists[1]}, expected one material ID"
+            assert len(lists[2]) == 2, f"line {number}: found {lists[2]}, expected <travel_distance> <max_steps>"
+            assert len(lists) == 3 or (len(lists[3]) == 1 and lists[3][0][0].upper() in ("T", "B")), \
+                f"line {number}: withdraw = {lists[3]}, expected one word starting with t or b"
+
+            ids = [to_int(token, number) for token in lists[0] + lists[1]]
+            for mpact_id in ids:
+                assert mpact_id in materials, f"line {number}: material {mpact_id} is not defined"
+            travel_distance = to_float(lists[2][0], number)
+            max_steps       = to_int(lists[2][1], number)
+            withdraw        = None if len(lists) == 3 else "top" if lists[3][0][0].upper() == "T" else "bottom"
+            try:
+                return Core.CrdSpecs([materials[mpact_id] for mpact_id in ids[:-1]], materials[ids[-1]],
+                                     travel_distance, max_steps, withdraw)
+            except AssertionError as error:
+                raise AssertionError(f"line {number}: {error}") from error
 
     @property
     def symmetry_opt(self) -> SymmetryOption:
@@ -434,6 +476,83 @@ class Core():  # pylint: disable=too-many-public-methods
             string += write_map(self.crd_bank, lambda label: "-" if label is None else label, {})
         return string
 
+
+    @staticmethod
+    def from_card(card: Card, mod_dim: Card, assemblies: Dict[str, Assembly],
+                  crd_bank: Optional[Card] = None, crd_specs: Optional[CrdSpecs] = None) -> Core:
+        """ Method for reading a core from a core card of an MPACT input deck, the inverse of write_to_string
+
+        The map is read as MPACT reads it: blanks are ignored, '-' is an empty position, and a row
+        shorter than the longest is centred (left-aligned with 90 symmetry).
+
+        Parameters
+        ----------
+        card : Card
+            The core card, as split by split_deck
+        mod_dim : Card
+            The mod_dim card, which must match the core's ray-tracing module dimensions
+        assemblies : Dict[str, Assembly]
+            The assemblies, keyed by their names as written
+        crd_bank : Optional[Card]
+            The crd_bank card, whose comments are dropped
+        crd_specs : Optional[CrdSpecs]
+            The control rod specifications
+
+        Returns
+        -------
+        Core
+            The core
+        """
+
+        number  = card.number
+        options = card.lines[0].tokens[1:]
+        assert card.keyword.lower() == "core", f"line {number}: expected core, found {card.keyword}"
+        assert len(options) <= 2 and options[:1] in ([], ["360"], ["90"]) and \
+               (len(options) < 2 or options[1].upper() in ("EDGE", "CENT")), \
+            f"line {number}: options = {options}, expected [360|90] [EDGE|CENT]"
+        assert len(card.lines) > 1, f"line {number}: expected an assembly map"
+        symmetry_opt, quarter_sym_opt = (options + ["", ""])[:2]
+
+        width = max(len(line.tokens) for line in card.lines[1:])
+        names = Core._read_map(card, width, symmetry_opt)
+        for line, row in zip(card.lines[1:], names):
+            for name in row:
+                assert name is None or name in assemblies, f"line {line.number}: assembly {name} is not defined"
+
+        labels = None
+        if crd_bank is not None:
+            assert crd_bank.lines[0].tokens[1:] in ([], ["360"]), \
+                f"line {crd_bank.number}: options = {crd_bank.lines[0].tokens[1:]}, expected [360]"
+            labels = Core._read_map(crd_bank, width, symmetry_opt)
+            assert len(labels) == len(names), f"line {crd_bank.number}: rows = {len(labels)}, expected {len(names)}"
+
+        comments = {key: line.comments for key, line in zip([None, *range(len(names))], card.lines)
+                    if line.comments != Comments()}
+        try:
+            core = Core([[None if name is None else assemblies[name] for name in row] for row in names],
+                        symmetry_opt, quarter_sym_opt.upper(), comments=comments, crd_bank=labels, crd_specs=crd_specs)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: {error}") from error
+
+        values = [to_float(token, mod_dim.number) for token in mod_dim.tokens[1:]]
+        assert len(values) >= 3 and isclose(values[0], core.mod_dim['X']) and isclose(values[1], core.mod_dim['Y']) and \
+               all(any(isclose(z, value) for z in core.mod_dim['Z']) for value in values[2:]) and \
+               all(any(isclose(z, value) for value in values[2:]) for z in core.mod_dim['Z']), \
+            f"line {mod_dim.number}: mod_dim = {mod_dim.tokens[1:]}, expected the core's {core.mod_dim}"
+        return core
+
+    @staticmethod
+    def _read_map(card: Card, width: int, symmetry_opt: SymmetryOption) -> List[List[Optional[str]]]:
+        rows = []
+        for previous, line in zip(card.lines, card.lines[1:]):
+            assert line.number == previous.number + 1, \
+                f"line {line.number}: comment-only or blank line inside the {card.keyword} map"
+            tokens = expand_repeats(line.tokens, line.number)
+            assert len(tokens) <= width, f"line {line.number}: {len(tokens)} entries, expected at most {width}"
+            start  = 0 if symmetry_opt == "90" else width//2 - len(tokens)//2
+            rows.append([None] * start + [None if token == "-" else token for token in tokens] +
+                        [None] * (width - start - len(tokens)))
+        return rows
 
     def _trim_empty_boundary(self, core_map: List[List[Any]]) -> Tuple[List[List[Any]], int]:
         """Trim the assembly map's all-empty boundary rows and columns from a core map.

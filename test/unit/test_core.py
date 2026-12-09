@@ -7,6 +7,7 @@ from numpy.testing import assert_allclose
 import openmc
 
 from mpactpy import build_rec_pin, PinMesh, Pin, Module, Lattice, Assembly, Core, Comments
+from mpactpy.deck import split_deck
 from test.unit.test_material import material, equal_material, unequal_material
 from test.unit.test_pinmesh import general_cylindrical_pinmesh as pinmesh,\
                                    equal_general_cylindrical_pinmesh as equal_pinmesh,\
@@ -242,6 +243,74 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     core = Core([[assembly]], crd_bank=[[None]], crd_specs=Core.CrdSpecs([material], material, 38.1, 960))
     assert core.write_to_string(assembly_mpact_ids={assembly: 1}).endswith("crd_bank\n  -\n")
     assert core.crd_specs.write_to_string("", {id(material): 1}) == "crd_specs 1 / 1 / 38.1 960\n"
+
+def read_core(text, assemblies, crd_specs=None, mod_dim="  mod_dim 4.0 4.0 3.0\n"):
+    cards = {card.keyword.lower(): card for card in split_deck("GEOM\n" + mod_dim + text)[0].cards}
+    return Core.from_card(cards["core"], cards["mod_dim"], assemblies, cards.get("crd_bank"), crd_specs)
+
+def read_crd_specs(text, materials):
+    return Core.CrdSpecs.from_card(split_deck("GEOM\n" + text)[0].cards[0], materials)
+
+def test_core_from_card(core, assembly, material, unequal_material):
+    read = read_core(core.write_to_string(prefix="  ", assembly_mpact_ids={assembly: 3}), {"3": assembly})
+    assert read == core
+    assert read.comments == {}
+
+    comments = {None: Comments(["CORE SYMMETRY"], "TRIGA"), 1: Comments(inline="M")}
+    read     = read_core(Core(core.assembly_map, comments=comments).write_to_string("  ", {assembly: 3}),
+                         {"3": assembly})
+    assert read.comments == comments
+
+    assert read_core("  core 360\n  - 3 -\n  3*3\n  - 3 -\n", {"3": assembly}) == Core(core.assembly_map, "360")
+    assert read_core("  core\n  3 3 3 3\n  3 3\n  3\n", {"3": assembly}).assembly_map == \
+           [[assembly, assembly, assembly, assembly], [None, assembly, assembly, None], [None, None, assembly, None]]
+    assert read_core("  core 90 cent\n  0003 0003\n  0003\n", {"0003": assembly}) == \
+           Core([[assembly, assembly], [assembly, None]], "90", "CENT")
+
+    rodded = Core([[assembly, assembly, assembly], [None, assembly, None]], crd_bank=[["A", None, "ABC"], [None, None, None]])
+    assert read_core(rodded.write_to_string("  ", {assembly: 3}), {"3": assembly}) == rodded
+    assert read_core("  core\n  3 3 3\n  3\n  crd_bank 360 !banks\n  A - ABC\n  - !none\n", {"3": assembly}) == rodded
+
+    sliced = assembly.get_axial_slice(0.0, 4.5)
+    assert read_core("  core\n  3\n", {"3": sliced}, mod_dim="  mod_dim 4.0 4.0d0 3.0 1.5 3.0\n") == Core([[sliced]])
+    for mod_dim in ["5.0 4.0 3.0 1.5", "4.0 5.0 3.0 1.5", "4.0 4.0 3.0 1.5 2.0", "4.0 4.0 3.0", "4.0 4.0"]:
+        with pytest.raises(AssertionError, match="^line 2: mod_dim"):
+            read_core("  core\n  3\n", {"3": sliced}, mod_dim=f"  mod_dim {mod_dim}\n")
+
+    materials = {7: material, 8: unequal_material}
+    crd_specs = Core.CrdSpecs([unequal_material, material], material, 38.1, 960, "top")
+    read      = read_crd_specs(crd_specs.write_to_string("  ", {id(material): 7, id(unequal_material): 8}), materials)
+    assert read == crd_specs
+    assert read_core(rodded.write_to_string("  ", {assembly: 3}), {"3": assembly}, read).crd_specs is read
+    assert read_crd_specs("  !CRD_SPECS\n  CRD_SPECS 8 7 7/7 / 3.81d1 960/Bottom !rods\n", materials) == \
+           Core.CrdSpecs([unequal_material, material, material], material, 38.1, 960, "bottom")
+    assert read_crd_specs("  crd_specs 8 / 7 / 38.1 960\n", materials).withdraw is None
+
+    with pytest.raises(AssertionError, match="^line 2:"):
+        Core.from_card(split_deck("GEOM\n  pin 1 1 / 1\n")[0].cards[0], None, {"3": assembly})
+    for text, line in [("  core 45\n  3\n",                                   3),
+                       ("  core 90 MID\n  3\n",                               3),
+                       ("  core 360 EDGE 3\n  3\n",                           3),
+                       ("  core\n",                                           3),
+                       ("  core\n  3 3 3\n  03\n",                            5),
+                       ("  core\n  !inside\n  3\n",                           5),
+                       ("  core\n  3 3 3\n\n  3\n",                           6),
+                       ("  core\n  3\n  3*3 3\n",                             5),
+                       ("  core\n  3 - 3\n",                                  3),
+                       ("  core\n  3 3 3\n  3\n  crd_bank 90\n  A\n  -\n",    6),
+                       ("  core\n  3 3 3\n  3\n  crd_bank\n  A\n",            6),
+                       ("  core\n  3 3 3\n  3\n  crd_bank\n  A\n  !c\n  -\n", 9),
+                       ("  core\n  3 3 3\n  3\n  crd_bank\n  - - -\n  A A\n", 3),
+                       ("  core\n  3 3 3\n  3\n  crd_bank\n  - - - -\n  -\n", 7)]:
+        with pytest.raises(AssertionError, match=f"^line {line}:"):
+            read_core(text, {"3": assembly})
+    for text in ["8 2*7 / 7 / 38.1 960", "8 7 / 38.1 960", "8 / 7 / 38.1 960 / top / x", "8 / 7 7 / 38.1 960",
+                 "8 / 7 / 38.1", "8 / 7 / 38.1 960 /", "8 / 7 / 38.1 960 / up", "8 / 7 / 38.1 960 / top bottom",
+                 "9 / 7 / 38.1 960", "8 / 7 / 0.0 960", "8 / 7 / 38.1 960.0", "/ 7 / 38.1 960"]:
+        with pytest.raises(AssertionError, match="^line 2:"):
+            read_crd_specs(f"  crd_specs {text}\n", materials)
+    with pytest.raises(AssertionError, match="^line 2:"):
+        read_crd_specs("  core 8 / 7 / 38.1 960\n", materials)
 
 def test_core_get_axial_slice(core, material):
     core_slice = core.get_axial_slice(0.5, 1.5)
