@@ -8,8 +8,9 @@ from mpactpy.module import PinMesh, Module
 from mpactpy.pin import Pin
 from mpactpy.material import Material
 from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.deck import Card
 from mpactpy.utils import list_to_str, unique_instances, is_rectangular, unique, process_parallel_work, \
-                          build_material_sharing_map
+                          build_material_sharing_map, expand_repeats, to_int
 
 
 class Lattice():
@@ -115,13 +116,16 @@ class Lattice():
                             'Y': self.module_map[0][0].pitch['Y']}
 
         assert all(isclose(self.module_map[i][j].pitch['X'], self.mod_dim['X'])
-                   for i in range(self.ny) for j in range(self.nx))
+                   for i in range(self.ny) for j in range(self.nx)), \
+            f"module X pitches = {[[module.pitch['X'] for module in row] for row in self.module_map]}, expected all equal"
 
         assert all(isclose(self.module_map[i][j].pitch['Y'], self.mod_dim['Y'])
-                   for i in range(self.ny) for j in range(self.nx))
+                   for i in range(self.ny) for j in range(self.nx)), \
+            f"module Y pitches = {[[module.pitch['Y'] for module in row] for row in self.module_map]}, expected all equal"
 
         assert all(isclose(module.pitch['Z'], self.module_map[0][0].pitch['Z'])
-                   for row in self.module_map for module in row)
+                   for row in self.module_map for module in row), \
+            f"module Z pitches = {[module.pitch['Z'] for row in self.module_map for module in row]}, expected all equal"
 
         self._pitch   = {'X': self.mod_dim['X'] * self.nx,
                          'Y': self.mod_dim['Y'] * self.ny,
@@ -184,6 +188,52 @@ class Lattice():
             modules = [module_mpact_ids[module] for module in row]
             string += write_line(prefix + prefix, list_to_str(modules, id_length), self.comments.get(i))
         return string
+
+    @staticmethod
+    def from_card(card: Card, modules: Dict[str, Module]) -> Tuple[str, Lattice]:
+        """ Method for reading a lattice from a `lattice` card of an MPACT input deck, the inverse of write_to_string
+
+        As MPACT reads the card, the rows must be on the ny lines directly below the `lattice` line.
+        The comments of the `lattice` line are keyed by None, and those of each row by the row index.
+
+        Parameters
+        ----------
+        card : Card
+            The `lattice` card, as split by split_deck
+        modules : Dict[str, Module]
+            The modules read so far, keyed by name in upper case, since MPACT input is not case sensitive
+
+        Returns
+        -------
+        Tuple[str, Lattice]
+            The lattice name, as written, and the lattice
+        """
+
+        number, header = card.number, expand_repeats(card.lines[0].tokens, card.number)
+        assert header[0].lower() == "lattice", f"line {number}: expected lattice, found {header[0]}"
+        assert len(header) == 4, f"line {number}: inputs = {header[1:]}, expected <lattice_name> <nx> <ny>"
+        name   = header[1]
+        nx, ny = (to_int(token, number) for token in header[2:])
+        assert min(nx, ny) > 0, f"line {number}: nx ny = {[nx, ny]}, expected positive integers"
+        assert len(card.lines) - 1 == ny, f"line {number}: lattice {name}: {len(card.lines) - 1} rows, expected {ny}"
+
+        module_map = []
+        for i, line in enumerate(card.lines[1:]):
+            assert line.number == number + i + 1, \
+                f"line {line.number}: lattice {name}: expected row {i + 1} on line {number + i + 1}, " \
+                f"with no comment-only or blank line above it"
+            names = expand_repeats(line.tokens, line.number)
+            assert len(names) == nx, f"line {line.number}: lattice {name}: {len(names)} modules, expected {nx}"
+            for module in names:
+                assert module.upper() in modules, f"line {line.number}: lattice {name}: module {module} is not defined"
+            module_map.append([modules[module.upper()] for module in names])
+
+        comments = {key: line.comments for key, line in zip([None, *range(ny)], card.lines) if line.comments != Comments()}
+        try:
+            lattice = Lattice(module_map, comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: lattice {name}: {error}") from error
+        return name, lattice
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Lattice:
         """ Method for creating a new Lattice from an axial slice of this Lattice
