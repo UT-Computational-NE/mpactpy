@@ -640,7 +640,7 @@ class Material():
         return ZZZAAAI
 
     @staticmethod
-    def read_from_card(card: Card) -> Tuple[int, Material]:
+    def from_card(card: Card) -> Tuple[int, Material]:
         """ Method for reading a material from a `mat` card of an MPACT input deck, the inverse of write_to_string
 
         Isotopes are read by their MPACT isotope ID, so the material has no isotope replacements.
