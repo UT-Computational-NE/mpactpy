@@ -8,7 +8,7 @@ import openmc
 from mpactpy.utils import ROUNDING_RELATIVE_TOLERANCE
 from mpactpy.deck import split_deck
 from mpactpy import Material
-from mpactpy import PinMesh, RectangularPinMesh, GeneralCylindricalPinMesh, Comments
+from mpactpy import PinMesh, RectangularPinMesh, GeneralCylindricalPinMesh, Comments, pinmesh_from_card
 
 TOL = ROUNDING_RELATIVE_TOLERANCE * 1E-2
 
@@ -351,9 +351,9 @@ def test_general_cylindrical_pinmesh_divide_into_quadrants(general_cylindrical_p
             assert material_map == expected_material_map
 
 def read_pinmesh(text):
-    return PinMesh.read_from_card(split_deck("GEOM\n" + text)[0].cards[0])
+    return pinmesh_from_card(split_deck("GEOM\n" + text)[0].cards[0])
 
-def test_pinmesh_read_from_card():
+def test_pinmesh_from_card():
     comments = {None: Comments(["PINMESH  ID  TYPE"], "moderator")}
     pinmesh  = RectangularPinMesh([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0],
                                   [10, 10, 10], [10, 10, 10], [5, 5, 5], comments)
@@ -378,6 +378,8 @@ def test_pinmesh_read_from_card():
     assert read == GeneralCylindricalPinMesh([1.50749, 1.51638, 1.5875, 1.91135], -1.88515, 0.0, 0.0, 2.17678,
                                              [6.9342], [7, 1, 1, 1], [32] * 11, [1])
     assert read.comments == {None: Comments([], "NW transient rod")}
+    assert read_pinmesh("  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 1.0 / 1.0d0 / 1 / 2*8 / 1\n")[1] == \
+           GeneralCylindricalPinMesh([0.5], -1.0, 1.0, -1.0, 1.0, [1.0], [1], [8, 8], [1])
 
     name, read = read_pinmesh("  !above\n  Pinmesh 007 rec 1.0 2.0 / 2.0 !first\n"
                               "  !between\n    / 3.0d0 / 2*5\n    / 5 / 1 !last\n")
@@ -393,6 +395,9 @@ def test_pinmesh_read_from_card():
         read_pinmesh("  pinmesh 1 cyl 0.5 / 1.26 / 1.0 / 1 / 8 8 / 1\n")
     with pytest.raises(AssertionError, match="^line 2:"):
         read_pinmesh("  pin 1 1 / 1 2\n")
+    with pytest.raises(AssertionError, match="^line 2: pinmesh type = gcyl"):
+        card = split_deck("GEOM\n  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 1.0 / 1.0 / 1 / 2*8 / 1\n")[0].cards[0]
+        RectangularPinMesh.from_card(card)
     with pytest.raises(AssertionError, match="^line 2:"):
         read_pinmesh("  pinmesh 1\n")
     with pytest.raises(AssertionError, match="^line 2: found 5 lists"):
@@ -407,10 +412,14 @@ def test_pinmesh_read_from_card():
         read_pinmesh("  pinmesh 1 rec 1.0\n    / x / 1.0 / 5 / 5 / 1\n")
     with pytest.raises(ValueError, match="^line 2: Rounding"):
         read_pinmesh("  pinmesh 1 rec 1.0 1.00000000001 / 1.0 / 1.0 / 1 1 / 1 / 1\n")
+    with pytest.raises(ValueError, match="^line 2: Rounding"):
+        read_pinmesh("  pinmesh 1 gcyl 0.5 0.50000000001 / -1.0 1.0 -1.0 1.0 / 1.0 / 1 1 / 3*8 / 1\n")
     with pytest.raises(AssertionError, match="^line 2:"):
         read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5.0 / 1\n")
     with pytest.raises(AssertionError, match="^line 2:"):
         read_pinmesh("  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 / 1.0 / 1 / 2*8 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2:"):
+        read_pinmesh("  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 1.0 / 1.0 / 1.0 / 2*8 / 1\n")
     with pytest.raises(AssertionError, match="^line 2: len\\(ndivx\\)"):
         read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 2*5 / 5 / 1\n")
     with pytest.raises(AssertionError, match="^line 2: len\\(ndiva\\)"):
