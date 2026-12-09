@@ -146,8 +146,9 @@ def test_lattice_from_card(module, unequal_module, module_2D):
 
     with pytest.raises(AssertionError, match="^line 2: expected lattice, found module"):
         read_lattice("  module 1 1 1 1\n    7\n", {"7": module})
-    with pytest.raises(AssertionError, match="^line 2: expected lattice <lattice_name> <nx> <ny>"):
-        read_lattice("  lattice 1 1\n    7\n", {"7": module})
+    for text, inputs in [("  lattice 1 1\n    7\n", r"\['1', '1'\]"), ("  lattice 1 1 1 1\n    7\n", r"\['1', '1', '1', '1'\]")]:
+        with pytest.raises(AssertionError, match=rf"^line 2: inputs = {inputs}, expected <lattice_name> <nx> <ny>"):
+            read_lattice(text, {"7": module})
     with pytest.raises(AssertionError, match=r"^line 2: nx ny = \[1, 0\]"):
         read_lattice("  lattice 1 1 0\n", {"7": module})
     with pytest.raises(AssertionError, match=r"^line 2: nx ny = \[0, 1\]"):
@@ -158,9 +159,9 @@ def test_lattice_from_card(module, unequal_module, module_2D):
         read_lattice("  lattice 1 2 2\n    7 7\n    7 2*7\n", {"7": module})
     with pytest.raises(AssertionError, match="^line 4: lattice 1: module 9 is not defined"):
         read_lattice("  lattice 1 2 2\n    7 7\n    7 9\n", {"7": module})
-    with pytest.raises(AssertionError, match="^line 5: lattice 1: expected row 2 on line 4"):
+    with pytest.raises(AssertionError, match="^line 5: lattice 1: expected row 2 on line 4, with no comment-only or blank line above it"):
         read_lattice("  lattice 1 1 2\n    7\n  !between\n    7\n", {"7": module})
-    with pytest.raises(AssertionError, match="^line 2: lattice 1: module X pitches differ"):
+    with pytest.raises(AssertionError, match=r"^line 2: lattice 1: module X pitches = \[\[4.0, 6.0\]\], expected all equal"):
         read_lattice("  lattice 1 2 1\n    7 8\n", {"7": module, "8": module_2D})
 
 def test_lattice_non_square(module):

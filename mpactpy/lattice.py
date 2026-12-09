@@ -116,13 +116,16 @@ class Lattice():
                             'Y': self.module_map[0][0].pitch['Y']}
 
         assert all(isclose(self.module_map[i][j].pitch['X'], self.mod_dim['X'])
-                   for i in range(self.ny) for j in range(self.nx)), "module X pitches differ"
+                   for i in range(self.ny) for j in range(self.nx)), \
+            f"module X pitches = {[[module.pitch['X'] for module in row] for row in self.module_map]}, expected all equal"
 
         assert all(isclose(self.module_map[i][j].pitch['Y'], self.mod_dim['Y'])
-                   for i in range(self.ny) for j in range(self.nx)), "module Y pitches differ"
+                   for i in range(self.ny) for j in range(self.nx)), \
+            f"module Y pitches = {[[module.pitch['Y'] for module in row] for row in self.module_map]}, expected all equal"
 
         assert all(isclose(module.pitch['Z'], self.module_map[0][0].pitch['Z'])
-                   for row in self.module_map for module in row), "module Z pitches differ"
+                   for row in self.module_map for module in row), \
+            f"module Z pitches = {[module.pitch['Z'] for row in self.module_map for module in row]}, expected all equal"
 
         self._pitch   = {'X': self.mod_dim['X'] * self.nx,
                          'Y': self.mod_dim['Y'] * self.ny,
@@ -208,7 +211,7 @@ class Lattice():
 
         number, header = card.number, expand_repeats(card.lines[0].tokens, card.number)
         assert header[0].lower() == "lattice", f"line {number}: expected lattice, found {header[0]}"
-        assert len(header) == 4, f"line {number}: expected lattice <lattice_name> <nx> <ny>"
+        assert len(header) == 4, f"line {number}: inputs = {header[1:]}, expected <lattice_name> <nx> <ny>"
         name   = header[1]
         nx, ny = (to_int(token, number) for token in header[2:])
         assert min(nx, ny) > 0, f"line {number}: nx ny = {[nx, ny]}, expected positive integers"
@@ -217,7 +220,8 @@ class Lattice():
         module_map = []
         for i, line in enumerate(card.lines[1:]):
             assert line.number == number + i + 1, \
-                f"line {line.number}: lattice {name}: expected row {i + 1} on line {number + i + 1}"
+                f"line {line.number}: lattice {name}: expected row {i + 1} on line {number + i + 1}, " \
+                f"with no comment-only or blank line above it"
             names = expand_repeats(line.tokens, line.number)
             assert len(names) == nx, f"line {line.number}: lattice {name}: {len(names)} modules, expected {nx}"
             for module in names:

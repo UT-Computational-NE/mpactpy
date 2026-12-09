@@ -145,14 +145,14 @@ def test_assembly_from_card(lattice, unequal_lattice, module):
 
     with pytest.raises(AssertionError, match="^line 2: expected assembly, found lattice"):
         read_assembly("  lattice 1 1 1\n    7\n", {"7": lattice})
-    with pytest.raises(AssertionError, match="^line 2: expected assembly <assembly_name>"):
+    with pytest.raises(AssertionError, match=r"^line 2: inputs = \['1', '1'\], expected <assembly_name>"):
         read_assembly("  assembly 2*1\n    7\n", {"7": lattice})
     for text in ["  assembly 1\n", "  assembly 1\n    7\n    7\n", "  assembly 1\n  !between\n    7\n"]:
-        with pytest.raises(AssertionError, match="^line 2: assembly 1: expected the lattice names on line 3 only"):
+        with pytest.raises(AssertionError, match="^line 2: assembly 1: expected the lattice names on line 3 only, with no comment-only or blank line above them"):
             read_assembly(text, {"7": lattice})
     with pytest.raises(AssertionError, match="^line 3: assembly 1: lattice 9 is not defined"):
         read_assembly("  assembly 1\n    7 9\n", {"7": lattice})
-    with pytest.raises(AssertionError, match="^line 2: assembly 1: lattice nx values differ"):
+    with pytest.raises(AssertionError, match=r"^line 2: assembly 1: lattice nx = \[2, 1\], expected all equal"):
         read_assembly("  assembly 1\n    7 8\n", {"7": lattice, "8": Lattice([[module]])})
 
 def test_assembly_get_axial_slice(assembly):

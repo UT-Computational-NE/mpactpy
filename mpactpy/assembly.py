@@ -114,17 +114,19 @@ class Assembly():
 
         self._cached_hash = None
 
-        assert len(lattice_map) > 0, "no lattices"
+        assert len(lattice_map) > 0, "lattices = [], expected at least one"
 
         self._lattice_map = lattice_map
         self._comments    = dict(comments) if comments else {}
 
         assert all(isclose(lattice.mod_dim['X'], self.lattice_map[0].mod_dim['X']) for lattice in self.lattice_map), \
-            "lattice X module dimensions differ"
+            f"lattice X module dimensions = {[lattice.mod_dim['X'] for lattice in self.lattice_map]}, expected all equal"
         assert all(isclose(lattice.mod_dim['Y'], self.lattice_map[0].mod_dim['Y']) for lattice in self.lattice_map), \
-            "lattice Y module dimensions differ"
-        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map), "lattice nx values differ"
-        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map), "lattice ny values differ"
+            f"lattice Y module dimensions = {[lattice.mod_dim['Y'] for lattice in self.lattice_map]}, expected all equal"
+        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map), \
+            f"lattice nx = {[lattice.nx for lattice in self.lattice_map]}, expected all equal"
+        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map), \
+            f"lattice ny = {[lattice.ny for lattice in self.lattice_map]}, expected all equal"
 
         self._pitch  = {'X': self.lattice_map[0].pitch['X'],
                         'Y': self.lattice_map[0].pitch['Y']}
@@ -218,10 +220,11 @@ class Assembly():
 
         number, header = card.number, expand_repeats(card.lines[0].tokens, card.number)
         assert header[0].lower() == "assembly", f"line {number}: expected assembly, found {header[0]}"
-        assert len(header) == 2, f"line {number}: expected assembly <assembly_name>"
+        assert len(header) == 2, f"line {number}: inputs = {header[1:]}, expected <assembly_name>"
         name = header[1]
         assert len(card.lines) == 2 and card.lines[1].number == number + 1, \
-            f"line {number}: assembly {name}: expected the lattice names on line {number + 1} only"
+            f"line {number}: assembly {name}: expected the lattice names on line {number + 1} only, " \
+            f"with no comment-only or blank line above them"
 
         line  = card.lines[1]
         names = expand_repeats(line.tokens, line.number)
