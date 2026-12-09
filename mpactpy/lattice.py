@@ -116,13 +116,13 @@ class Lattice():
                             'Y': self.module_map[0][0].pitch['Y']}
 
         assert all(isclose(self.module_map[i][j].pitch['X'], self.mod_dim['X'])
-                   for i in range(self.ny) for j in range(self.nx)), "modules have different X pitches"
+                   for i in range(self.ny) for j in range(self.nx)), "module X pitches differ"
 
         assert all(isclose(self.module_map[i][j].pitch['Y'], self.mod_dim['Y'])
-                   for i in range(self.ny) for j in range(self.nx)), "modules have different Y pitches"
+                   for i in range(self.ny) for j in range(self.nx)), "module Y pitches differ"
 
         assert all(isclose(module.pitch['Z'], self.module_map[0][0].pitch['Z'])
-                   for row in self.module_map for module in row), "modules have different Z pitches"
+                   for row in self.module_map for module in row), "module Z pitches differ"
 
         self._pitch   = {'X': self.mod_dim['X'] * self.nx,
                          'Y': self.mod_dim['Y'] * self.ny,
@@ -190,16 +190,15 @@ class Lattice():
     def from_card(card: Card, modules: Dict[str, Module]) -> Tuple[str, Lattice]:
         """ Method for reading a lattice from a `lattice` card of an MPACT input deck, the inverse of write_to_string
 
-        The rows must be on the ny lines directly below the `lattice` line, as MPACT reads them.  Module
-        names are looked up case-insensitively.  The comments of the `lattice` line are keyed by None, and
-        those of each row by the row index.
+        As MPACT reads the card, the rows must be on the ny lines directly below the `lattice` line.
+        The comments of the `lattice` line are keyed by None, and those of each row by the row index.
 
         Parameters
         ----------
         card : Card
             The `lattice` card, as split by split_deck
         modules : Dict[str, Module]
-            The modules the card may use, keyed by their names as written
+            The modules read so far, keyed by name in upper case, since MPACT input is not case sensitive
 
         Returns
         -------
@@ -207,24 +206,23 @@ class Lattice():
             The lattice name, as written, and the lattice
         """
 
-        number, header = card.number, card.lines[0].tokens
+        number, header = card.number, expand_repeats(card.lines[0].tokens, card.number)
         assert header[0].lower() == "lattice", f"line {number}: expected lattice, found {header[0]}"
-        assert len(header) == 4, f"line {number}: inputs = {header[1:]}, expected <name> <nx> <ny>"
-        name, nx, ny = header[1], to_int(header[2], number), to_int(header[3], number)
-        rows         = card.lines[1:]
-        assert nx > 0 and ny > 0, f"line {number}: nx, ny = {nx}, {ny}, expected positive integers"
-        assert len(rows) == ny, f"line {number}: lattice {name} has {len(rows)} rows, expected ny = {ny}"
+        assert len(header) == 4, f"line {number}: expected lattice <lattice_name> <nx> <ny>"
+        name   = header[1]
+        nx, ny = (to_int(token, number) for token in header[2:])
+        assert min(nx, ny) > 0, f"line {number}: nx ny = {[nx, ny]}, expected positive integers"
+        assert len(card.lines) - 1 == ny, f"line {number}: lattice {name}: {len(card.lines) - 1} rows, expected {ny}"
 
-        modules    = {key.upper(): module for key, module in modules.items()}
         module_map = []
-        for i, line in enumerate(rows):
+        for i, line in enumerate(card.lines[1:]):
             assert line.number == number + i + 1, \
-                f"line {line.number}: expected row {i + 1} of lattice {name} on line {number + i + 1}"
-            tokens = expand_repeats(line.tokens, line.number)
-            assert len(tokens) == nx, f"line {line.number}: lattice {name} row has {len(tokens)} modules, expected nx = {nx}"
-            for token in tokens:
-                assert token.upper() in modules, f"line {line.number}: module {token} of lattice {name} is not defined"
-            module_map.append([modules[token.upper()] for token in tokens])
+                f"line {line.number}: lattice {name}: expected row {i + 1} on line {number + i + 1}"
+            names = expand_repeats(line.tokens, line.number)
+            assert len(names) == nx, f"line {line.number}: lattice {name}: {len(names)} modules, expected {nx}"
+            for module in names:
+                assert module.upper() in modules, f"line {line.number}: lattice {name}: module {module} is not defined"
+            module_map.append([modules[module.upper()] for module in names])
 
         comments = {key: line.comments for key, line in zip([None, *range(ny)], card.lines) if line.comments != Comments()}
         try:

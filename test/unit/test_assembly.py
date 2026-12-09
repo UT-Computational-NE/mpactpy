@@ -137,22 +137,22 @@ def test_assembly_from_card(lattice, unequal_lattice, module):
     assert read.comments == comments
 
     name, read = read_assembly("  !above\n  ASSEMBLY 0100\n    0000 2*Fuel !first\n",
-                               {"0000": lattice, "fUEL": unequal_lattice})
+                               {"0000": lattice, "FUEL": unequal_lattice})
     assert name == "0100"
     assert read == Assembly([lattice, unequal_lattice, unequal_lattice])
     assert read.comments == {None: Comments(["above"]), 0: Comments([], "first")}
     assert read_assembly("  assembly 1\n    7\n", {"7": lattice})[1].comments == {}
 
-    with pytest.raises(AssertionError, match="^line 2: expected assembly"):
+    with pytest.raises(AssertionError, match="^line 2: expected assembly, found lattice"):
         read_assembly("  lattice 1 1 1\n    7\n", {"7": lattice})
-    with pytest.raises(AssertionError, match="^line 2: inputs = "):
-        read_assembly("  assembly 1 7\n", {"7": lattice})
+    with pytest.raises(AssertionError, match="^line 2: expected assembly <assembly_name>"):
+        read_assembly("  assembly 2*1\n    7\n", {"7": lattice})
     for text in ["  assembly 1\n", "  assembly 1\n    7\n    7\n", "  assembly 1\n  !between\n    7\n"]:
-        with pytest.raises(AssertionError, match="^line 2: expected the lattice names of assembly 1 on line 3 only"):
+        with pytest.raises(AssertionError, match="^line 2: assembly 1: expected the lattice names on line 3 only"):
             read_assembly(text, {"7": lattice})
-    with pytest.raises(AssertionError, match="^line 3: lattice 9 of assembly 1 is not defined"):
+    with pytest.raises(AssertionError, match="^line 3: assembly 1: lattice 9 is not defined"):
         read_assembly("  assembly 1\n    7 9\n", {"7": lattice})
-    with pytest.raises(AssertionError, match="^line 2: assembly 1: lattices have different nx"):
+    with pytest.raises(AssertionError, match="^line 2: assembly 1: lattice nx values differ"):
         read_assembly("  assembly 1\n    7 8\n", {"7": lattice, "8": Lattice([[module]])})
 
 def test_assembly_get_axial_slice(assembly):

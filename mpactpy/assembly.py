@@ -120,11 +120,11 @@ class Assembly():
         self._comments    = dict(comments) if comments else {}
 
         assert all(isclose(lattice.mod_dim['X'], self.lattice_map[0].mod_dim['X']) for lattice in self.lattice_map), \
-            "lattices have different X module dimensions"
+            "lattice X module dimensions differ"
         assert all(isclose(lattice.mod_dim['Y'], self.lattice_map[0].mod_dim['Y']) for lattice in self.lattice_map), \
-            "lattices have different Y module dimensions"
-        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map), "lattices have different nx"
-        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map), "lattices have different ny"
+            "lattice Y module dimensions differ"
+        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map), "lattice nx values differ"
+        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map), "lattice ny values differ"
 
         self._pitch  = {'X': self.lattice_map[0].pitch['X'],
                         'Y': self.lattice_map[0].pitch['Y']}
@@ -200,16 +200,15 @@ class Assembly():
     def from_card(card: Card, lattices: Dict[str, Lattice]) -> Tuple[str, Assembly]:
         """ Method for reading an assembly from an `assembly` card of an MPACT input deck, the inverse of write_to_string
 
-        The lattice names must be on the line directly below the `assembly` line, as MPACT reads them,
-        and are looked up case-insensitively.  The comments of the `assembly` line are keyed by None, and
-        those of the lattice names by 0.
+        As MPACT reads the card, the lattice names must be on the line directly below the `assembly` line.
+        The comments of the `assembly` line are keyed by None, and those of the lattice names by 0.
 
         Parameters
         ----------
         card : Card
             The `assembly` card, as split by split_deck
         lattices : Dict[str, Lattice]
-            The lattices the card may use, keyed by their names as written
+            The lattices read so far, keyed by name in upper case, since MPACT input is not case sensitive
 
         Returns
         -------
@@ -217,19 +216,18 @@ class Assembly():
             The assembly name, as written, and the assembly
         """
 
-        number, header = card.number, card.lines[0].tokens
+        number, header = card.number, expand_repeats(card.lines[0].tokens, card.number)
         assert header[0].lower() == "assembly", f"line {number}: expected assembly, found {header[0]}"
-        assert len(header) == 2, f"line {number}: inputs = {header[1:]}, expected <name>"
+        assert len(header) == 2, f"line {number}: expected assembly <assembly_name>"
         name = header[1]
         assert len(card.lines) == 2 and card.lines[1].number == number + 1, \
-            f"line {number}: expected the lattice names of assembly {name} on line {number + 1} only"
+            f"line {number}: assembly {name}: expected the lattice names on line {number + 1} only"
 
-        names       = card.lines[1]
-        lattices    = {key.upper(): lattice for key, lattice in lattices.items()}
-        lattice_map = []
-        for token in expand_repeats(names.tokens, names.number):
-            assert token.upper() in lattices, f"line {names.number}: lattice {token} of assembly {name} is not defined"
-            lattice_map.append(lattices[token.upper()])
+        line  = card.lines[1]
+        names = expand_repeats(line.tokens, line.number)
+        for lattice in names:
+            assert lattice.upper() in lattices, f"line {line.number}: assembly {name}: lattice {lattice} is not defined"
+        lattice_map = [lattices[lattice.upper()] for lattice in names]
 
         comments = {key: line.comments for key, line in zip([None, 0], card.lines) if line.comments != Comments()}
         try:
