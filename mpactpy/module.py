@@ -106,13 +106,16 @@ class Module():
         self._comments = dict(comments) if comments else {}
 
         assert all(isclose(self.pin_map[i][j].pitch['X'], self.pin_map[0][j].pitch['X'])
-                   for i in range(self.ny) for j in range(self.nx)), "pin X pitches differ within a column"
+                   for i in range(self.ny) for j in range(self.nx)), \
+            f"pin X pitches = {[[pin.pitch['X'] for pin in row] for row in self.pin_map]}, expected equal within each column"
 
         assert all(isclose(self.pin_map[i][j].pitch['Y'], self.pin_map[i][0].pitch['Y'])
-                   for i in range(self.ny) for j in range(self.nx)), "pin Y pitches differ within a row"
+                   for i in range(self.ny) for j in range(self.nx)), \
+            f"pin Y pitches = {[[pin.pitch['Y'] for pin in row] for row in self.pin_map]}, expected equal within each row"
 
         assert all(isclose(pin.pitch['Z'], self.pin_map[0][0].pitch['Z'])
-                   for row in self.pin_map for pin in row), "pin Z pitches differ"
+                   for row in self.pin_map for pin in row), \
+            f"pin Z pitches = {[pin.pitch['Z'] for row in self.pin_map for pin in row]}, expected all equal"
 
         # Sum the same decimal pitches that the pin meshes describe in the deck.
         x_pitch = sum(Decimal(str(pin.pitch['X'])) for pin in self.pin_map[0])
@@ -200,9 +203,9 @@ class Module():
 
         number, header = card.number, card.lines[0].tokens
         assert header[0].lower() == "module", f"line {number}: expected module, found {header[0]}"
-        if len(header) == 6:
-            raise NotImplementedError(f"line {number}: the <modsym> input is not supported")
-        assert len(header) == 5, f"line {number}: expected module <module_name> <nx> <ny> <nz>"
+        if len(header) == 6 and header[5].upper() in ("FULL", "NE", "NW", "SE", "SW"):
+            raise NotImplementedError(f"line {number}: the <modsym> input {header[5]} is not supported")
+        assert len(header) == 5, f"line {number}: inputs = {header[1:]}, expected <module_name> <nx> <ny> <nz>"
         name       = header[1]
         nx, ny, nz = (to_int(token, number) for token in header[2:])
         assert min(nx, ny, nz) > 0, f"line {number}: nx ny nz = {[nx, ny, nz]}, expected positive integers"
