@@ -121,7 +121,7 @@ def test_module_write_to_string(module, pin):
 
 def test_module_from_card(pin, pin_2D, equal_material):
     other = Pin(pin.pinmesh, [equal_material for _ in pin.materials])
-    pins  = {"5": pin, "7": other, "2D": pin_2D}
+    pins  = {"5": pin, "7": other, "2D": pin_2D, "S": pin.get_axial_slice(0.0, 1.0)}
     def read(text):
         return Module.from_card(split_deck("GEOM\n" + text)[0].cards[0], pins)
 
@@ -145,15 +145,20 @@ def test_module_from_card(pin, pin_2D, equal_material):
                         ("  module 1 0 1 1\n    5\n",            "^line 2: nx ny nz = \\[0, 1, 1\\], expected positive"),
                         ("  module 1 1 0 1\n",                   "^line 2: nx ny nz = \\[1, 0, 1\\], expected positive"),
                         ("  module 1 1 1 0\n    5\n",            "^line 2: nx ny nz = \\[1, 1, 0\\], expected positive"),
-                        ("  module 1 1 1\n    5\n",              "^line 2: expected module <module_name>"),
-                        ("  module 1 1 1 1 NE 5\n",              "^line 2: expected module <module_name>"),
+                        ("  module 1 1 1\n    5\n",              "^line 2: inputs = \\['1', '1', '1'\\], expected <module_name>"),
+                        ("  module 1 1 1 1 NE 5\n",              "^line 2: inputs = \\[.*'NE', '5'\\], expected <module_name>"),
+                        ("  module 1 1 1 1 x\n    5\n",          "^line 2: inputs = \\[.*'x'\\], expected <module_name>"),
+                        ("  module 1 1 1 1 0100\n",              "^line 2: inputs = \\[.*'0100'\\], expected <module_name>"),
                         ("  module 1 1 1 x\n    5\n",            "^line 2: token = x"),
-                        ("  module 1 2 1 1\n    5 2D\n",         "^line 2: module 1: pin Y pitches differ within a row"),
+                        ("  module 1 1 2 1\n    5\n    2D\n",    "^line 2: module 1: pin X pitches = \\[\\[2.0\\], \\[3.0\\]\\], expected equal within each column$"),
+                        ("  module 1 2 1 1\n    5 2D\n",         "^line 2: module 1: pin Y pitches = \\[\\[2.0, 3.0\\]\\], expected equal within each row$"),
+                        ("  module 1 2 1 1\n    5 S\n",          "^line 2: module 1: pin Z pitches = \\[3.0, 1.0\\], expected all equal$"),
                         ("  pin 1 1 / 1\n",                      "^line 2: expected module, found pin")]:
         with pytest.raises(AssertionError, match=match):
             read(text)
-    with pytest.raises(NotImplementedError, match="^line 2: the <modsym> input is not supported"):
-        read("  module 1 1 1 1 NE\n    5\n")
+    for modsym in ["FULL", "ne", "NW", "Se", "sw"]:
+        with pytest.raises(NotImplementedError, match=f"^line 2: the <modsym> input {modsym} is not supported"):
+            read(f"  module 1 1 1 1 {modsym}\n    5\n")
 
 def test_module_non_square(material):
     def rec_pin(dx, dy):

@@ -160,6 +160,7 @@ def test_pin_from_card(material, unequal_material):
                         ("  pin 1 5 8 2*7\n",         "^line 2: expected pin <pin_name>"),
                         ("  pin 1 5 / 8 / 2*7\n",     "^line 2: expected pin <pin_name>"),
                         ("  pin 1 / 8 2*7\n",         "^line 2: expected pin <pin_name>"),
+                        ("  pin 1 5 6 / 8 7 7\n",     "^line 2: expected pin <pin_name>"),
                         ("  pin 1 5 / 8 7 7.0\n",     "^line 2: token = 7.0"),
                         ("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n", "^line 2: expected pin, found pinmesh")]:
         with pytest.raises(AssertionError, match=match):
