@@ -6,6 +6,7 @@ from numpy.testing import assert_allclose
 import openmc
 
 from mpactpy import PinMesh, Pin, Module, Lattice, Assembly, Comments
+from mpactpy.deck import split_deck
 from test.unit.test_material import material, equal_material, unequal_material
 from test.unit.test_pinmesh import general_cylindrical_pinmesh as pinmesh,\
                                    equal_general_cylindrical_pinmesh as equal_pinmesh,\
@@ -120,6 +121,38 @@ def test_assembly_write_to_string(assembly, lattice):
     assert 1 not in comments
     with pytest.raises(AssertionError):
         commented_assembly.write_to_string()
+
+def read_assembly(text, lattices):
+    return Assembly.from_card(split_deck("GEOM\n" + text)[0].cards[0], lattices)
+
+def test_assembly_from_card(lattice, unequal_lattice, module):
+    comments = {None: Comments(["ASSEMBLY ID"], "P00"), 0: Comments(["bottom to top"], "lattices")}
+    assembly = Assembly([lattice, unequal_lattice, unequal_lattice], comments)
+    output   = assembly.write_to_string(prefix="  ", lattice_mpact_ids={lattice: 7, unequal_lattice: 8},
+                                        assembly_mpact_ids={assembly: 3})
+    name, read = read_assembly(output, {"7": lattice, "8": unequal_lattice})
+    assert name == "3"
+    assert read == assembly
+    assert read.lattice_map[0] is lattice
+    assert read.comments == comments
+
+    name, read = read_assembly("  !above\n  ASSEMBLY 0100\n    0000 2*0001 !first\n  !between\n    0000 !last\n",
+                               {"0000": lattice, "0001": unequal_lattice})
+    assert name == "0100"
+    assert read == Assembly([lattice, unequal_lattice, unequal_lattice, lattice])
+    assert read.comments == {None: Comments(["above"]), 0: Comments(["between", "last"], "first")}
+    assert read_assembly("  assembly 1\n    7\n", {"7": lattice})[1].comments == {}
+
+    with pytest.raises(AssertionError, match="^line 2: expected assembly"):
+        read_assembly("  lattice 1 1 1\n    7\n", {"7": lattice})
+    with pytest.raises(AssertionError, match="^line 2: found"):
+        read_assembly("  assembly 1 7\n", {"7": lattice})
+    with pytest.raises(AssertionError, match="^line 2: assembly 1 has no lattices"):
+        read_assembly("  assembly 1\n", {"7": lattice})
+    with pytest.raises(AssertionError, match="^line 4: lattice 9 of assembly 1 is not defined"):
+        read_assembly("  assembly 1\n    7\n    9\n", {"7": lattice})
+    with pytest.raises(AssertionError, match="^line 2:"):
+        read_assembly("  assembly 1\n    7 8\n", {"7": lattice, "8": Lattice([[module]])})
 
 def test_assembly_get_axial_slice(assembly):
     assembly_slice = assembly.get_axial_slice(0.5, 1.5)

@@ -14,7 +14,7 @@ import openmc
 import numpy as np
 
 from mpactpy.material import Material
-from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written
+from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written, fold_comments
 from mpactpy.deck import Card
 from mpactpy.utils import relative_round, list_to_str, ROUNDING_RELATIVE_TOLERANCE as TOL, \
                           temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring, \
@@ -389,11 +389,8 @@ class PinMesh(ABC):
                 lists[-1] += [(repeat, line.number) for repeat in expand_repeats(value.split(), line.number)]
         assert len(lists) == 6, f"line {card.number}: found {len(lists)} lists, expected 6"
 
-        first    = card.lines[0].comments
-        leading  = first.leading + [text for line in card.lines[1:]
-                                    for text in line.comments.leading + [line.comments.inline] if text is not None]
-        comments = {None: Comments(leading, first.inline)} if leading or first.inline is not None else {}
-        return name, lists, comments
+        folded = fold_comments([line.comments for line in card.lines])
+        return name, lists, {} if folded == Comments() else {None: folded}
 
     @abstractmethod
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[PinMesh, List[int]]:

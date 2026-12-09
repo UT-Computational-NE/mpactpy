@@ -8,8 +8,9 @@ from mpactpy.module import PinMesh, Module
 from mpactpy.pin import Pin
 from mpactpy.material import Material
 from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.deck import Card
 from mpactpy.utils import list_to_str, unique_instances, is_rectangular, unique, process_parallel_work, \
-                          build_material_sharing_map
+                          build_material_sharing_map, expand_repeats, to_int
 
 
 class Lattice():
@@ -184,6 +185,48 @@ class Lattice():
             modules = [module_mpact_ids[module] for module in row]
             string += write_line(prefix + prefix, list_to_str(modules, id_length), self.comments.get(i))
         return string
+
+    @staticmethod
+    def from_card(card: Card, modules: Dict[str, Module]) -> Tuple[str, Lattice]:
+        """ Method for reading a lattice from a `lattice` card of an MPACT input deck, the inverse of write_to_string
+
+        The comments of the `lattice` line are keyed by None, and those of each row by the row index.
+
+        Parameters
+        ----------
+        card : Card
+            The `lattice` card, as split by split_deck
+        modules : Dict[str, Module]
+            The modules the card may use, keyed by their names as written
+
+        Returns
+        -------
+        Tuple[str, Lattice]
+            The lattice name, as written, and the lattice
+        """
+
+        number, header = card.number, card.lines[0].tokens
+        assert header[0].lower() == "lattice", f"line {number}: expected lattice, found {header[0]}"
+        assert len(header) == 4, f"line {number}: found {header[1:]}, expected <name> <nx> <ny>"
+        name, nx, ny = header[1], to_int(header[2], number), to_int(header[3], number)
+        rows         = card.lines[1:]
+        assert nx > 0 and ny > 0, f"line {number}: nx, ny = {nx}, {ny}, expected positive integers"
+        assert len(rows) == ny, f"line {number}: lattice {name} has {len(rows)} rows, expected ny = {ny}"
+
+        module_map = []
+        for line in rows:
+            tokens = expand_repeats(line.tokens, line.number)
+            assert len(tokens) == nx, f"line {line.number}: lattice {name} row has {len(tokens)} modules, expected nx = {nx}"
+            for token in tokens:
+                assert token in modules, f"line {line.number}: module {token} of lattice {name} is not defined"
+            module_map.append([modules[token] for token in tokens])
+
+        comments = {key: line.comments for key, line in zip([None, *range(ny)], card.lines) if line.comments != Comments()}
+        try:
+            lattice = Lattice(module_map, comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: {error}") from error
+        return name, lattice
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Lattice:
         """ Method for creating a new Lattice from an axial slice of this Lattice

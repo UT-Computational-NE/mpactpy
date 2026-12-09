@@ -8,8 +8,10 @@ from mpactpy.lattice import PinMesh, Lattice
 from mpactpy.module import Module
 from mpactpy.pin import Pin
 from mpactpy.material import Material
-from mpactpy.comments import Comments, write_line, assert_keys_written
-from mpactpy.utils import list_to_str, unique_instances, unique, process_parallel_work, build_material_sharing_map
+from mpactpy.comments import Comments, write_line, assert_keys_written, fold_comments
+from mpactpy.deck import Card
+from mpactpy.utils import list_to_str, unique_instances, unique, process_parallel_work, build_material_sharing_map, \
+                          expand_repeats
 
 
 class Assembly():
@@ -191,6 +193,47 @@ class Assembly():
         lattices = [lattice_mpact_ids[lattice] for lattice in self.lattice_map]
         string += write_line(prefix + prefix, list_to_str(lattices, compress=True), self.comments.get(0))
         return string
+
+    @staticmethod
+    def from_card(card: Card, lattices: Dict[str, Lattice]) -> Tuple[str, Assembly]:
+        """ Method for reading an assembly from an `assembly` card of an MPACT input deck, the inverse of write_to_string
+
+        The lattice names may run onto more lines.  The comments of the `assembly` line are keyed by None,
+        and those of the lattice names by 0, with the comments of their continuation lines as comment-only
+        lines above them.
+
+        Parameters
+        ----------
+        card : Card
+            The `assembly` card, as split by split_deck
+        lattices : Dict[str, Lattice]
+            The lattices the card may use, keyed by their names as written
+
+        Returns
+        -------
+        Tuple[str, Assembly]
+            The assembly name, as written, and the assembly
+        """
+
+        number, header = card.number, card.lines[0].tokens
+        assert header[0].lower() == "assembly", f"line {number}: expected assembly, found {header[0]}"
+        assert len(header) == 2, f"line {number}: found {header[1:]}, expected <name>"
+        name = header[1]
+        assert len(card.lines) > 1, f"line {number}: assembly {name} has no lattices"
+
+        lattice_map = []
+        for line in card.lines[1:]:
+            for token in expand_repeats(line.tokens, line.number):
+                assert token in lattices, f"line {line.number}: lattice {token} of assembly {name} is not defined"
+                lattice_map.append(lattices[token])
+
+        comments = {None: card.lines[0].comments, 0: fold_comments([line.comments for line in card.lines[1:]])}
+        comments = {key: value for key, value in comments.items() if value != Comments()}
+        try:
+            assembly = Assembly(lattice_map, comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: {error}") from error
+        return name, assembly
 
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Assembly:
