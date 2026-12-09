@@ -114,15 +114,17 @@ class Assembly():
 
         self._cached_hash = None
 
-        assert len(lattice_map) > 0
+        assert len(lattice_map) > 0, "no lattices"
 
         self._lattice_map = lattice_map
         self._comments    = dict(comments) if comments else {}
 
-        assert all(isclose(lattice.mod_dim['X'], self.lattice_map[0].mod_dim['X']) for lattice in self.lattice_map)
-        assert all(isclose(lattice.mod_dim['Y'], self.lattice_map[0].mod_dim['Y']) for lattice in self.lattice_map)
-        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map)
-        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map)
+        assert all(isclose(lattice.mod_dim['X'], self.lattice_map[0].mod_dim['X']) for lattice in self.lattice_map), \
+            "lattices have different X module dimensions"
+        assert all(isclose(lattice.mod_dim['Y'], self.lattice_map[0].mod_dim['Y']) for lattice in self.lattice_map), \
+            "lattices have different Y module dimensions"
+        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map), "lattices have different nx"
+        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map), "lattices have different ny"
 
         self._pitch  = {'X': self.lattice_map[0].pitch['X'],
                         'Y': self.lattice_map[0].pitch['Y']}
@@ -217,7 +219,7 @@ class Assembly():
 
         number, header = card.number, card.lines[0].tokens
         assert header[0].lower() == "assembly", f"line {number}: expected assembly, found {header[0]}"
-        assert len(header) == 2, f"line {number}: found {header[1:]}, expected <name>"
+        assert len(header) == 2, f"line {number}: inputs = {header[1:]}, expected <name>"
         name = header[1]
         assert len(card.lines) > 1, f"line {number}: assembly {name} has no lattices"
 
@@ -227,14 +229,13 @@ class Assembly():
                 assert token in lattices, f"line {line.number}: lattice {token} of assembly {name} is not defined"
                 lattice_map.append(lattices[token])
 
-        comments = {None: card.lines[0].comments, 0: fold_comments([line.comments for line in card.lines[1:]])}
-        comments = {key: value for key, value in comments.items() if value != Comments()}
+        lines    = [card.lines[0].comments, fold_comments([line.comments for line in card.lines[1:]])]
+        comments = {key: value for key, value in zip([None, 0], lines) if value != Comments()}
         try:
             assembly = Assembly(lattice_map, comments)
         except AssertionError as error:
-            raise AssertionError(f"line {number}: {error}") from error
+            raise AssertionError(f"line {number}: assembly {name}: {error}") from error
         return name, assembly
-
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Assembly:
         """ Method for creating a new Assembly from an axial slice of this Assembly

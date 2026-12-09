@@ -145,7 +145,7 @@ def test_lattice_from_card(module, unequal_module, module_2D):
 
     with pytest.raises(AssertionError, match="^line 2: expected lattice"):
         read_lattice("  module 1 1 1 1\n    7\n", {"7": module})
-    with pytest.raises(AssertionError, match="^line 2: found"):
+    with pytest.raises(AssertionError, match="^line 2: inputs = "):
         read_lattice("  lattice 1 1\n    7\n", {"7": module})
     with pytest.raises(AssertionError, match="^line 2: nx, ny = 1, 0"):
         read_lattice("  lattice 1 1 0\n", {"7": module})
@@ -157,7 +157,7 @@ def test_lattice_from_card(module, unequal_module, module_2D):
         read_lattice("  lattice 1 2 2\n    7 7\n    7 2*7\n", {"7": module})
     with pytest.raises(AssertionError, match="^line 4: module 9 of lattice 1 is not defined"):
         read_lattice("  lattice 1 2 2\n    7 7\n    7 9\n", {"7": module})
-    with pytest.raises(AssertionError, match="^line 2:"):
+    with pytest.raises(AssertionError, match="^line 2: lattice 1: modules have different X pitches"):
         read_lattice("  lattice 1 2 1\n    7 8\n", {"7": module, "8": module_2D})
 
 def test_lattice_non_square(module):

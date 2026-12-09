@@ -116,13 +116,13 @@ class Lattice():
                             'Y': self.module_map[0][0].pitch['Y']}
 
         assert all(isclose(self.module_map[i][j].pitch['X'], self.mod_dim['X'])
-                   for i in range(self.ny) for j in range(self.nx))
+                   for i in range(self.ny) for j in range(self.nx)), "modules have different X pitches"
 
         assert all(isclose(self.module_map[i][j].pitch['Y'], self.mod_dim['Y'])
-                   for i in range(self.ny) for j in range(self.nx))
+                   for i in range(self.ny) for j in range(self.nx)), "modules have different Y pitches"
 
         assert all(isclose(module.pitch['Z'], self.module_map[0][0].pitch['Z'])
-                   for row in self.module_map for module in row)
+                   for row in self.module_map for module in row), "modules have different Z pitches"
 
         self._pitch   = {'X': self.mod_dim['X'] * self.nx,
                          'Y': self.mod_dim['Y'] * self.ny,
@@ -207,7 +207,7 @@ class Lattice():
 
         number, header = card.number, card.lines[0].tokens
         assert header[0].lower() == "lattice", f"line {number}: expected lattice, found {header[0]}"
-        assert len(header) == 4, f"line {number}: found {header[1:]}, expected <name> <nx> <ny>"
+        assert len(header) == 4, f"line {number}: inputs = {header[1:]}, expected <name> <nx> <ny>"
         name, nx, ny = header[1], to_int(header[2], number), to_int(header[3], number)
         rows         = card.lines[1:]
         assert nx > 0 and ny > 0, f"line {number}: nx, ny = {nx}, {ny}, expected positive integers"
@@ -225,7 +225,7 @@ class Lattice():
         try:
             lattice = Lattice(module_map, comments)
         except AssertionError as error:
-            raise AssertionError(f"line {number}: {error}") from error
+            raise AssertionError(f"line {number}: lattice {name}: {error}") from error
         return name, lattice
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Lattice:
