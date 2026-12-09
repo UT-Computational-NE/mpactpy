@@ -5,6 +5,7 @@ from numpy.testing import assert_allclose
 
 import openmc
 
+from mpactpy.deck import split_deck
 from mpactpy import PinMesh, Pin, Module, build_rec_pin, Comments
 from test.unit.test_material import material, equal_material, unequal_material
 from test.unit.test_pinmesh import general_cylindrical_pinmesh as pinmesh,\
@@ -117,6 +118,42 @@ def test_module_write_to_string(module, pin):
     assert 2 not in comments
     with pytest.raises(AssertionError):
         commented_module.write_to_string()
+
+def test_module_from_card(pin, pin_2D, equal_material):
+    other = Pin(pin.pinmesh, [equal_material for _ in pin.materials])
+    pins  = {"5": pin, "7": other, "2D": pin_2D}
+    def read(text):
+        return Module.from_card(split_deck("GEOM\n" + text)[0].cards[0], pins)
+
+    comments = {None: Comments(["MODULE  ID  NX NY NZ"], "P00 water"), 1: Comments(["row 2"], "S")}
+    module   = Module(3, [[other, pin], [pin, pin]], comments)
+    name, read_module = read(module.write_to_string("  ", {pin: 5, other: 7}, {module: 30}))
+    assert name == "30"
+    assert read_module == module
+    assert read_module.comments == comments
+    assert read_module.pin_map[0][0] is other and read_module.pin_map[1][1] is pin
+
+    name, read_module = read("  !above\n  MODULE 0000 2 2 1 !P00 water\n    7 5 !top\n  !between\n    2*5\n")
+    assert name == "0000"
+    assert read_module == Module(1, [[other, pin], [pin, pin]])
+    assert read_module.comments == {None: Comments(["above"], "P00 water"), 0: Comments([], "top"), 1: Comments(["between"])}
+    assert read("  module 1 1 1 1\n    5\n")[1].comments == {}
+
+    for text, match in [("  module 1 2 1 1\n    5 05\n",         "^line 3: module 1: pin 05 is not defined"),
+                        ("  module 1 2 1 1\n    5 5\n    5 5\n", "^line 2: module 1: 2 rows, expected 1"),
+                        ("  module 1 2 1 1\n    5 5 5\n",        "^line 3: module 1: 3 pins, expected 2"),
+                        ("  module 1 0 1 1\n    5\n",            "^line 2: nx ny nz = \\[0, 1, 1\\], expected positive"),
+                        ("  module 1 1 0 1\n",                   "^line 2: nx ny nz = \\[1, 0, 1\\], expected positive"),
+                        ("  module 1 1 1 0\n    5\n",            "^line 2: nx ny nz = \\[1, 1, 0\\], expected positive"),
+                        ("  module 1 1 1\n    5\n",              "^line 2: expected module <module_name>"),
+                        ("  module 1 1 1 1 NE 5\n",              "^line 2: expected module <module_name>"),
+                        ("  module 1 1 1 x\n    5\n",            "^line 2: token = x"),
+                        ("  module 1 2 1 1\n    5 2D\n",         "^line 2: module 1: pin Y pitches differ within a row"),
+                        ("  pin 1 1 / 1\n",                      "^line 2: expected module, found pin")]:
+        with pytest.raises(AssertionError, match=match):
+            read(text)
+    with pytest.raises(NotImplementedError, match="^line 2: the <modsym> input is not supported"):
+        read("  module 1 1 1 1 NE\n    5\n")
 
 def test_module_non_square(material):
     def rec_pin(dx, dy):

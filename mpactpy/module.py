@@ -7,9 +7,10 @@ import openmc
 
 from mpactpy.pin import Pin, PinMesh
 from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.deck import Card
 from mpactpy.material import Material
 from mpactpy.utils import list_to_str, unique_instances, is_rectangular, unique, process_parallel_work, \
-                          build_material_sharing_map
+                          build_material_sharing_map, expand_repeats, to_int
 
 
 class Module():
@@ -105,13 +106,13 @@ class Module():
         self._comments = dict(comments) if comments else {}
 
         assert all(isclose(self.pin_map[i][j].pitch['X'], self.pin_map[0][j].pitch['X'])
-                   for i in range(self.ny) for j in range(self.nx))
+                   for i in range(self.ny) for j in range(self.nx)), "pin X pitches differ within a column"
 
         assert all(isclose(self.pin_map[i][j].pitch['Y'], self.pin_map[i][0].pitch['Y'])
-                   for i in range(self.ny) for j in range(self.nx))
+                   for i in range(self.ny) for j in range(self.nx)), "pin Y pitches differ within a row"
 
         assert all(isclose(pin.pitch['Z'], self.pin_map[0][0].pitch['Z'])
-                   for row in self.pin_map for pin in row)
+                   for row in self.pin_map for pin in row), "pin Z pitches differ"
 
         # Sum the same decimal pitches that the pin meshes describe in the deck.
         x_pitch = sum(Decimal(str(pin.pitch['X'])) for pin in self.pin_map[0])
@@ -177,6 +178,50 @@ class Module():
             pins = [pin_mpact_ids[pin] for pin in row]
             string += write_line(prefix + prefix, list_to_str(pins, id_length), self.comments.get(i))
         return string
+
+    @staticmethod
+    def from_card(card: Card, pins: Dict[str, Pin]) -> Tuple[str, Module]:
+        """ Method for reading a module from a `module` card of an MPACT input deck, the inverse of write_to_string
+
+        The pins are looked up by name.  Each row of the pin map is one line of the card.
+
+        Parameters
+        ----------
+        card : Card
+            The `module` card, as split by split_deck
+        pins : Dict[str, Pin]
+            The pins read so far, keyed by name as written
+
+        Returns
+        -------
+        Tuple[str, Module]
+            The module name, as written, and the module
+        """
+
+        number, header = card.number, card.lines[0].tokens
+        assert header[0].lower() == "module", f"line {number}: expected module, found {header[0]}"
+        if len(header) == 6:
+            raise NotImplementedError(f"line {number}: the <modsym> input is not supported")
+        assert len(header) == 5, f"line {number}: expected module <module_name> <nx> <ny> <nz>"
+        name       = header[1]
+        nx, ny, nz = (to_int(token, number) for token in header[2:])
+        assert min(nx, ny, nz) > 0, f"line {number}: nx ny nz = {[nx, ny, nz]}, expected positive integers"
+        assert len(card.lines) - 1 == ny, f"line {number}: module {name}: {len(card.lines) - 1} rows, expected {ny}"
+
+        pin_map = []
+        for line in card.lines[1:]:
+            names = expand_repeats(line.tokens, line.number)
+            assert len(names) == nx, f"line {line.number}: module {name}: {len(names)} pins, expected {nx}"
+            for pin in names:
+                assert pin in pins, f"line {line.number}: module {name}: pin {pin} is not defined"
+            pin_map.append([pins[pin] for pin in names])
+
+        comments = {key: line.comments for key, line in zip([None, *range(ny)], card.lines) if line.comments != Comments()}
+        try:
+            module = Module(nz, pin_map, comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: module {name}: {error}") from error
+        return name, module
 
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Module:

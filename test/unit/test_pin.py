@@ -2,6 +2,7 @@ import pytest
 from copy import deepcopy
 from math import isclose
 from numpy.testing import assert_allclose
+from mpactpy.deck import split_deck
 from mpactpy import PinMesh, RectangularPinMesh, GeneralCylindricalPinMesh, Material, \
                     Pin, build_rec_pin, build_gcyl_pin, Comments
 from test.unit.test_material import material, equal_material, unequal_material
@@ -131,6 +132,38 @@ def test_pin_write_to_string(pin, pinmesh, material, equal_material):
     assert 0 not in comments
     with pytest.raises(AssertionError):
         commented_pin.write_to_string()
+
+def test_pin_from_card(material, unequal_material):
+    pinmesh   = GeneralCylindricalPinMesh([0.5, 1.0], -1.0, 1.0, -1.0, 1.0, [1.0], [1, 1], [8, 8, 8], [1])
+    materials = {7: material, 8: unequal_material}
+    def read(text):
+        return Pin.from_card(split_deck("GEOM\n" + text)[0].cards[0], {"5": pinmesh}, materials)
+
+    comments = {None: Comments(["PIN  ID  MESH / MATS"], "P00 fuel")}
+    pin      = Pin(pinmesh, [unequal_material, material, material], comments)
+    name, read_pin = read(pin.write_to_string("  ", {id(material): 7, id(unequal_material): 8}, {pinmesh: 5}, {pin: 30100}))
+    assert name == "30100"
+    assert read_pin == pin
+    assert read_pin.comments == comments
+    assert read_pin.materials[1] is read_pin.materials[2] is material
+
+    name, read_pin = read("  !above\n  PIN 0100 5/8 !first\n  !between\n    2*7 !last\n")
+    assert name == "0100"
+    assert read_pin == pin
+    assert read_pin.comments == {None: Comments(["above", "between", "last"], "first")}
+    assert read("  pin 1\n    5 / 8 7 7\n")[1].comments == {}
+
+    for text, match in [("  pin 1 05 / 8 2*7\n",      "^line 2: pin 1: pinmesh 05 is not defined"),
+                        ("  pin 1\n    6 / 8 2*7\n",  "^line 3: pin 1: pinmesh 6 is not defined"),
+                        ("  pin 1 5 / 8 7\n    9\n",  "^line 3: pin 1: material 9 is not defined"),
+                        ("  pin 1 5 / 8 7\n",         "^line 2: pin 1: 2 materials, expected 3"),
+                        ("  pin 1 5 8 2*7\n",         "^line 2: expected pin <pin_name>"),
+                        ("  pin 1 5 / 8 / 2*7\n",     "^line 2: expected pin <pin_name>"),
+                        ("  pin 1 / 8 2*7\n",         "^line 2: expected pin <pin_name>"),
+                        ("  pin 1 5 / 8 7 7.0\n",     "^line 2: token = 7.0"),
+                        ("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n", "^line 2: expected pin, found pinmesh")]:
+        with pytest.raises(AssertionError, match=match):
+            read(text)
 
 def test_pin_get_axial_slice(pin):
     pin.pinmesh.comments[None] = Comments(inline="fuel")
