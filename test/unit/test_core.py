@@ -277,7 +277,8 @@ def test_core_from_card(core, assembly, material, unequal_material):
 
     sliced = assembly.get_axial_slice(0.0, 4.5)
     assert read_core("  core\n  3\n", {"3": sliced}, mod_dim="  MOD_DIM 4.0000000001 4.0d0 3.0 1.5 3.0\n") == Core([[sliced]])
-    for mod_dim in ["5.0 4.0 3.0 1.5", "4.0 5.0 3.0 1.5", "4.0 4.0 2.0 3.0 1.5", "4.0 4.0 3.0", "4.0 4.0", "4.0"]:
+    for mod_dim in ["5.0 4.0 3.0 1.5", "4.0 5.0 3.0 1.5", "4.0 4.0 2.0 3.0 1.5", "4.0 4.0 3.0 1.5 2.0",
+                    "4.0 4.0 3.0", "4.0 4.0", "4.0"]:
         with pytest.raises(AssertionError, match="^line 2: mod_dim"):
             read_core("  core\n  3\n", {"3": sliced}, mod_dim=f"  mod_dim {mod_dim}\n")
 
