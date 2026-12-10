@@ -9,7 +9,9 @@ from mpactpy.module import Module
 from mpactpy.pin import Pin
 from mpactpy.material import Material
 from mpactpy.comments import Comments, write_line, assert_keys_written, lift_leading
-from mpactpy.utils import list_to_str, unique_instances, unique, process_parallel_work, build_material_sharing_map
+from mpactpy.deck import Card
+from mpactpy.utils import list_to_str, unique_instances, unique, process_parallel_work, build_material_sharing_map, \
+                          expand_repeats
 
 
 class Assembly():
@@ -114,15 +116,19 @@ class Assembly():
 
         self._cached_hash = None
 
-        assert len(lattice_map) > 0
+        assert len(lattice_map) > 0, "lattices = [], expected at least one"
 
         self._lattice_map = lattice_map
         self._comments    = dict(comments) if comments else {}
 
-        assert all(isclose(lattice.mod_dim['X'], self.lattice_map[0].mod_dim['X']) for lattice in self.lattice_map)
-        assert all(isclose(lattice.mod_dim['Y'], self.lattice_map[0].mod_dim['Y']) for lattice in self.lattice_map)
-        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map)
-        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map)
+        assert all(isclose(lattice.mod_dim['X'], self.lattice_map[0].mod_dim['X']) for lattice in self.lattice_map), \
+            f"lattice X module dimensions = {[lattice.mod_dim['X'] for lattice in self.lattice_map]}, expected all equal"
+        assert all(isclose(lattice.mod_dim['Y'], self.lattice_map[0].mod_dim['Y']) for lattice in self.lattice_map), \
+            f"lattice Y module dimensions = {[lattice.mod_dim['Y'] for lattice in self.lattice_map]}, expected all equal"
+        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map), \
+            f"lattice nx = {[lattice.nx for lattice in self.lattice_map]}, expected all equal"
+        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map), \
+            f"lattice ny = {[lattice.ny for lattice in self.lattice_map]}, expected all equal"
 
         self._pitch  = {'X': self.lattice_map[0].pitch['X'],
                         'Y': self.lattice_map[0].pitch['Y']}
@@ -195,6 +201,46 @@ class Assembly():
         string  += write_line(prefix + prefix, list_to_str(lattices, compress=True), comments.get(0))
         return string
 
+    @staticmethod
+    def from_card(card: Card, lattices: Dict[str, Lattice]) -> Tuple[str, Assembly]:
+        """ Method for reading an assembly from an `assembly` card of an MPACT input deck, the inverse of write_to_string
+
+        As MPACT reads the card, the lattice names must be on the line directly below the `assembly` line.
+        The comments of the `assembly` line are keyed by None, and those of the lattice names by 0.
+
+        Parameters
+        ----------
+        card : Card
+            The `assembly` card, as split by split_deck
+        lattices : Dict[str, Lattice]
+            The lattices read so far, keyed by name in upper case, since MPACT input is not case sensitive
+
+        Returns
+        -------
+        Tuple[str, Assembly]
+            The assembly name, as written, and the assembly
+        """
+
+        number, header = card.number, expand_repeats(card.lines[0].tokens, card.number)
+        assert header[0].lower() == "assembly", f"line {number}: expected assembly, found {header[0]}"
+        assert len(header) == 2, f"line {number}: inputs = {header[1:]}, expected <assembly_name>"
+        name = header[1]
+        assert len(card.lines) == 2 and card.lines[1].number == number + 1, \
+            f"line {number}: assembly {name}: expected the lattice names on line {number + 1} only, " \
+            f"with no comment-only or blank line above them"
+
+        line  = card.lines[1]
+        names = expand_repeats(line.tokens, line.number)
+        for lattice in names:
+            assert lattice.upper() in lattices, f"line {line.number}: assembly {name}: lattice {lattice} is not defined"
+        lattice_map = [lattices[lattice.upper()] for lattice in names]
+
+        comments = {key: line.comments for key, line in zip([None, 0], card.lines) if line.comments != Comments()}
+        try:
+            assembly = Assembly(lattice_map, comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: assembly {name}: {error}") from error
+        return name, assembly
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Assembly:
         """ Method for creating a new Assembly from an axial slice of this Assembly

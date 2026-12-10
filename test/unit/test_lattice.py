@@ -6,6 +6,7 @@ from numpy.testing import assert_allclose
 import openmc
 
 from mpactpy import PinMesh, Pin, Module, Lattice, Comments
+from mpactpy.deck import split_deck
 from test.unit.test_material import material, equal_material, unequal_material
 from test.unit.test_pinmesh import general_cylindrical_pinmesh as pinmesh,\
                                    equal_general_cylindrical_pinmesh as equal_pinmesh,\
@@ -126,6 +127,49 @@ def test_lattice_write_to_string(lattice, module):
     assert 2 not in comments
     with pytest.raises(AssertionError):
         commented_lattice.write_to_string()
+
+def read_lattice(text, modules):
+    return Lattice.from_card(split_deck("GEOM\n" + text)[0].cards[0], modules)
+
+def test_lattice_from_card(module, unequal_module, module_2D):
+    comments = {None: Comments(["LATTICE  ID  NX NY"], "P00"), 1: Comments(inline="S")}
+    lattice  = Lattice([[module, unequal_module],
+                        [unequal_module, unequal_module]], comments)
+    output   = lattice.write_to_string(prefix="  ", module_mpact_ids={module: 7, unequal_module: 8},
+                                       lattice_mpact_ids={lattice: 4})
+    name, read = read_lattice(output, {"7": module, "8": unequal_module})
+    assert name == "4"
+    assert read == lattice
+    assert read.module_map[0][0] is module
+    assert read.comments == comments
+
+    name, read = read_lattice("  Lattice 0100 3 2 !top\n    0000 2*Fuel\n    3*0000\n",
+                              {"0000": module, "FUEL": unequal_module})
+    assert name == "0100"
+    assert read == Lattice([[module, unequal_module, unequal_module],
+                            [module, module, module]])
+    assert read.comments == {None: Comments([], "top")}
+    assert read_lattice("  lattice 1 2*1\n    7\n", {"7": module})[1] == Lattice([[module]])
+
+    with pytest.raises(AssertionError, match="^line 2: expected lattice, found module"):
+        read_lattice("  module 1 1 1 1\n    7\n", {"7": module})
+    for text, inputs in [("  lattice 1 1\n    7\n", r"\['1', '1'\]"), ("  lattice 1 1 1 1\n    7\n", r"\['1', '1', '1', '1'\]")]:
+        with pytest.raises(AssertionError, match=rf"^line 2: inputs = {inputs}, expected <lattice_name> <nx> <ny>"):
+            read_lattice(text, {"7": module})
+    with pytest.raises(AssertionError, match=r"^line 2: nx ny = \[1, 0\]"):
+        read_lattice("  lattice 1 1 0\n", {"7": module})
+    with pytest.raises(AssertionError, match=r"^line 2: nx ny = \[0, 1\]"):
+        read_lattice("  lattice 1 0 1\n    0*7\n", {"7": module})
+    with pytest.raises(AssertionError, match="^line 2: lattice 1: 1 rows, expected 2"):
+        read_lattice("  lattice 1 1 2\n    7\n", {"7": module})
+    with pytest.raises(AssertionError, match="^line 4: lattice 1: 3 modules, expected 2"):
+        read_lattice("  lattice 1 2 2\n    7 7\n    7 2*7\n", {"7": module})
+    with pytest.raises(AssertionError, match="^line 4: lattice 1: module 9 is not defined"):
+        read_lattice("  lattice 1 2 2\n    7 7\n    7 9\n", {"7": module})
+    with pytest.raises(AssertionError, match="^line 5: lattice 1: expected row 2 on line 4, with no comment-only or blank line above it"):
+        read_lattice("  lattice 1 1 2\n    7\n  !between\n    7\n", {"7": module})
+    with pytest.raises(AssertionError, match=r"^line 2: lattice 1: module X pitches = \[\[4.0, 6.0\]\], expected all equal"):
+        read_lattice("  lattice 1 2 1\n    7 8\n", {"7": module, "8": module_2D})
 
 def test_lattice_non_square(module):
     lattice = Lattice([[module, module, module]])
