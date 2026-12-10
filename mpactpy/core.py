@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import List, Any, Literal, Dict, Tuple, Optional, TypedDict, Collection, Callable, get_args
 from math import isclose
 from itertools import accumulate
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import openmc
 
@@ -12,7 +12,7 @@ from mpactpy.pin import Pin
 from mpactpy.module import Module
 from mpactpy.lattice import Lattice
 from mpactpy.assembly import Assembly
-from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.comments import Comments, write_line, assert_keys_written, join_comments
 from mpactpy.deck import Card
 from mpactpy.utils import list_to_str, num_to_str, relative_round, unique_instances, is_rectangular, unique, \
                           process_parallel_work, build_material_sharing_map, expand_repeats, to_float, to_int, \
@@ -45,6 +45,9 @@ class Core():  # pylint: disable=too-many-public-methods
         (None where there is no control rod, and wherever there is no assembly)
     crd_specs : Optional[CrdSpecs]
         The control rod specifications
+    crd_bank_comments : Dict[Optional[int], Comments]
+        The comments of each line of the `crd_bank` card
+        (key: None for the `crd_bank` line, else the `crd_bank` row index)
 
     Attributes
     ----------
@@ -93,6 +96,10 @@ class Core():  # pylint: disable=too-many-public-methods
         (None where there is no control rod, and wherever there is no assembly)
     crd_specs : Optional[CrdSpecs]
         The control rod specifications
+    crd_bank_comments : Dict[Optional[int], Comments]
+        The comments of each line of the `crd_bank` card
+        (key: None for the `crd_bank` line, else the `crd_bank` row index).
+        Rows that are all empty in assembly_map at the edges of the map are not written and take no comments.
     """
 
     SymmetryOption = Literal["360", "90", ""]
@@ -115,6 +122,7 @@ class Core():  # pylint: disable=too-many-public-methods
         """ A dataclass for the control rod specifications
 
         Materials are compared by instance, because each instance is written as its own material.
+        Comments are not compared.
 
         Attributes
         ----------
@@ -128,6 +136,8 @@ class Core():  # pylint: disable=too-many-public-methods
             The number of steps at the fully withdrawn position
         withdraw : Optional[Withdraw]
             Whether the control rods are withdrawn from the top or the bottom of the model
+        comments : Dict[Optional[int], Comments]
+            The comments of the `crd_specs` line (key: None)
 
         References
         ----------
@@ -142,8 +152,10 @@ class Core():  # pylint: disable=too-many-public-methods
         travel_distance:   float
         max_steps:         int
         withdraw:          Optional[Core.CrdSpecs.Withdraw] = None
+        comments:          Dict[Optional[int], Comments]    = field(default_factory=dict)
 
         def __post_init__(self):
+            object.__setattr__(self, "comments", dict(self.comments))
             withdraw_options = get_args(Core.CrdSpecs.Withdraw) + (None,)
             assert len(self.control_materials) > 0,   "len(control_materials) = 0, expected > 0"
             assert self.travel_distance > 0.,         f"travel_distance = {self.travel_distance}, expected > 0"
@@ -186,19 +198,21 @@ class Core():  # pylint: disable=too-many-public-methods
                 The string that represents the control rod specifications
             """
 
+            assert_keys_written(self.comments, ())
             materials = [material_mpact_ids[id(m)] for m in self.control_materials]
-            string    = prefix + f"crd_specs {list_to_str(materials, compress=True)}" + \
-                                 f" / {material_mpact_ids[id(self.swap_material)]}" + \
-                                 f" / {num_to_str(self.travel_distance)} {self.max_steps}"
+            string    = f"crd_specs {list_to_str(materials, compress=True)}" + \
+                        f" / {material_mpact_ids[id(self.swap_material)]}" + \
+                        f" / {num_to_str(self.travel_distance)} {self.max_steps}"
             if self.withdraw is not None:
                 string += f" / {self.withdraw}"
-            return string + "\n"
+            return write_line(prefix, string, self.comments.get(None))
 
         @staticmethod
         def from_card(card: Card, materials: Dict[int, Material]) -> Core.CrdSpecs:
             """ Method for reading the control rod specifications from a crd_specs card of an MPACT input deck
 
-            This is the inverse of write_to_string.  The card's comments are dropped.
+            This is the inverse of write_to_string.  The card may run onto more lines.  The comments
+            of those lines become comment-only lines above the crd_specs line.
 
             Parameters
             ----------
@@ -230,9 +244,10 @@ class Core():  # pylint: disable=too-many-public-methods
                 assert mpact_id in materials, f"line {number}: material {mpact_id} is not defined"
             travel_distance = to_float(lists[2][0], number)
             max_steps       = to_int(lists[2][1], number)
+            comments        = join_comments([line.comments for line in card.lines])
             try:
                 return Core.CrdSpecs([materials[mpact_id] for mpact_id in ids[:-1]], materials[ids[-1]],
-                                     travel_distance, max_steps, withdraw)
+                                     travel_distance, max_steps, withdraw, comments)
             except AssertionError as error:
                 raise AssertionError(f"line {number}: {error}") from error
 
@@ -312,6 +327,10 @@ class Core():  # pylint: disable=too-many-public-methods
     def crd_specs(self) -> Optional[CrdSpecs]:
         return self._crd_specs
 
+    @property
+    def crd_bank_comments(self) -> Dict[Optional[int], Comments]:
+        return self._crd_bank_comments
+
 
     def __init__(self,
                  assembly_map: List[List[Assembly]],
@@ -320,18 +339,20 @@ class Core():  # pylint: disable=too-many-public-methods
                  min_thickness: float = 0.,
                  comments: Dict[Optional[int], Comments] = None,
                  crd_bank: Optional[List[List[Optional[str]]]] = None,
-                 crd_specs: Optional[CrdSpecs] = None):
+                 crd_specs: Optional[CrdSpecs] = None,
+                 crd_bank_comments: Dict[Optional[int], Comments] = None):
 
         self._cached_hash = None
 
         assert is_rectangular(assembly_map), f"assembly_map row lengths = {[len(row) for row in assembly_map]}, expected equal"
 
-        self._symmetry_opt    = symmetry_opt
-        self._quarter_sym_opt = quarter_sym_opt
-        self._assembly_map    = assembly_map
-        self._comments        = dict(comments) if comments else {}
-        self._crd_bank        = crd_bank
-        self._crd_specs       = crd_specs
+        self._symmetry_opt      = symmetry_opt
+        self._quarter_sym_opt   = quarter_sym_opt
+        self._assembly_map      = assembly_map
+        self._comments          = dict(comments) if comments else {}
+        self._crd_bank          = crd_bank
+        self._crd_specs         = crd_specs
+        self._crd_bank_comments = dict(crd_bank_comments) if crd_bank_comments else {}
 
         assert crd_bank is None or (len(crd_bank) == self.ny and all(len(row) == self.nx for row in crd_bank)), \
             f"crd_bank shape = {[len(row) for row in crd_bank]}, expected the assembly_map shape"
@@ -454,6 +475,9 @@ class Core():  # pylint: disable=too-many-public-methods
 
         assembly_map, first_row = self._trim_empty_boundary(self.assembly_map)
         assert_keys_written(self.comments, range(first_row, first_row + len(assembly_map)))
+        assert_keys_written(self.crd_bank_comments, range(first_row, first_row + len(assembly_map)))
+        assert self.crd_bank is not None or not self.crd_bank_comments, \
+            f"crd_bank_comments = {self.crd_bank_comments}, expected none without a crd_bank"
 
         if assembly_mpact_ids is None:
             assemblies = unique(assembly for row in assembly_map for assembly in row if assembly)
@@ -476,8 +500,8 @@ class Core():  # pylint: disable=too-many-public-methods
         string += write_map(self.assembly_map, lambda assembly: str(assembly_mpact_ids[assembly]), self.comments)
 
         if self.crd_bank is not None:
-            string += prefix + "crd_bank\n"
-            string += write_map(self.crd_bank, lambda label: label, {})
+            string += write_line(prefix, "crd_bank", self.crd_bank_comments.get(None))
+            string += write_map(self.crd_bank, str, self.crd_bank_comments)
         return string
 
 
@@ -498,7 +522,7 @@ class Core():  # pylint: disable=too-many-public-methods
         assemblies : Dict[str, Assembly]
             The assemblies, keyed by their names as written
         crd_bank : Optional[Card]
-            The crd_bank card, whose comments are dropped
+            The crd_bank card
         crd_specs : Optional[CrdSpecs]
             The control rod specifications, as read by CrdSpecs.from_card
 
@@ -529,18 +553,24 @@ class Core():  # pylint: disable=too-many-public-methods
         rows = [i for i, row in enumerate(names) if any(name is not None for name in row)]
         cols = [j for j in range(width) if any(row[j] is not None for row in names)]
         assert rows, f"line {number}: expected an assembly"
-        for i, line in enumerate(card.lines[1:]):
-            assert rows[0] <= i <= rows[-1] or line.comments == Comments(), \
-                f"line {line.number}: comment on an empty edge row, which is not written"
         def trim(core_map: List[List[Optional[str]]]) -> List[List[Optional[str]]]:
             return [row[cols[0]:cols[-1]+1] for row in core_map[rows[0]:rows[-1]+1]]
-
-        comments = {key: line.comments for key, line in zip([None, *range(-rows[0], len(names))], card.lines)
+        def read_comments(map_card: Optional[Card]) -> Dict[Optional[int], Comments]:
+            if map_card is None:
+                return {}
+            for i, line in enumerate(map_card.lines[1:]):
+                assert rows[0] <= i <= rows[-1] or line.comments == Comments(), \
+                    f"line {line.number}: comment on an empty edge row, which is not written"
+            return {key: line.comments for key, line in zip([None, *range(-rows[0], len(names))], map_card.lines)
                     if line.comments != Comments()}
+
+        comments      = read_comments(card)
+        bank_comments = read_comments(crd_bank)
         try:
             core = Core([[None if name is None else assemblies[name] for name in row] for row in trim(names)],
                         symmetry_opt, quarter_sym_opt.upper(), comments=comments,
-                        crd_bank=None if labels is None else trim(labels), crd_specs=crd_specs)
+                        crd_bank=None if labels is None else trim(labels), crd_specs=crd_specs,
+                        crd_bank_comments=bank_comments)
         except AssertionError as error:
             raise AssertionError(f"line {number}: {error}") from error
 
