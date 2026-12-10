@@ -7,10 +7,11 @@ from itertools import accumulate
 import openmc
 
 from mpactpy.material import Material
-from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.comments import Comments, write_line, assert_keys_written, join_comments
+from mpactpy.deck import Card
 from mpactpy.pinmesh import PinMesh, RectangularPinMesh, GeneralCylindricalPinMesh
 from mpactpy.utils import list_to_str, unique_instances, equal_thickness_ndivs, equal_arc_length_ndivs, \
-                          build_material_sharing_map, ROUNDING_RELATIVE_TOLERANCE as TOL
+                          build_material_sharing_map, expand_repeats, to_int, ROUNDING_RELATIVE_TOLERANCE as TOL
 
 
 class Pin():
@@ -143,6 +144,51 @@ class Pin():
         materials = [material_mpact_ids[id(self.materials[i])] for i in self.pinmesh.regions_inside_bounds]
         string    = f"pin {pin_id} {pinmesh_id} / {list_to_str(materials, compress=True)}"
         return write_line(prefix, string, self.comments.get(None))
+
+    @staticmethod
+    def from_card(card: Card, pinmeshes: Dict[str, PinMesh], materials: Dict[int, Material]) -> Tuple[str, Pin]:
+        """ Method for reading a pin from a `pin` card of an MPACT input deck, the inverse of write_to_string
+
+        The pin mesh and materials are looked up by name and ID, so pins that use the same
+        material ID share one Material instance.  The card may run onto more lines.  The comments
+        of its continuation lines become comment-only lines above the card.
+
+        Parameters
+        ----------
+        card : Card
+            The `pin` card, as split by split_deck
+        pinmeshes : Dict[str, PinMesh]
+            The pin meshes read so far, keyed by name as written
+        materials : Dict[int, Material]
+            The materials read so far, keyed by MPACT ID
+
+        Returns
+        -------
+        Tuple[str, Pin]
+            The pin name, as written, and the pin
+        """
+
+        number  = card.number
+        entries = [(line, value) for line in card.lines for token in line.tokens
+                   for value in token.replace("/", " / ").split()]
+        tokens  = [value for _, value in entries]
+        assert tokens[0].lower() == "pin", f"line {number}: expected pin, found {tokens[0]}"
+        assert tokens.count("/") == 1 and tokens.index("/") == 3, \
+            f"line {number}: expected pin <pin_name> <pinmesh_name> / <mat_id_list>"
+
+        name, (line, pinmesh_name) = tokens[1], entries[2]
+        assert pinmesh_name in pinmeshes, f"line {line.number}: pin {name}: pinmesh {pinmesh_name} is not defined"
+        pinmesh = pinmeshes[pinmesh_name]
+
+        mpact_ids = [(line, to_int(repeat, line.number)) for line, value in entries[4:]
+                     for repeat in expand_repeats([value], line.number)]
+        for line, mpact_id in mpact_ids:
+            assert mpact_id in materials, f"line {line.number}: pin {name}: material {mpact_id} is not defined"
+        assert len(mpact_ids) == pinmesh.number_of_material_regions, \
+            f"line {number}: pin {name}: {len(mpact_ids)} materials, expected {pinmesh.number_of_material_regions}"
+
+        comments = join_comments([line.comments for line in card.lines])
+        return name, Pin(pinmesh, [materials[mpact_id] for _, mpact_id in mpact_ids], comments)
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Union[Pin, None]:
         """ Method for creating a new Pin from an axial slice of this Pin
