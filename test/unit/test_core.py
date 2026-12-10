@@ -264,7 +264,7 @@ def test_core_from_card(core, assembly, material, unequal_material):
     assert read_core("  CORE 360\n  3\n  3*3\n  3\n", {"3": assembly}) == Core(core.assembly_map, "360")
     assert read_core("  core\n  3 3 3 3\n  3 3\n  3\n", {"3": assembly}).assembly_map == \
            [[assembly, assembly, assembly, assembly], [None, assembly, assembly, None], [None, None, assembly, None]]
-    assert read_core("  core 90 cent\n  0003 0003\n  0003\n", {"0003": assembly}) == \
+    assert read_core("  core 90 cent\n  0003 a3\n  0003\n", {"0003": assembly, "A3": assembly}) == \
            Core([[assembly, assembly], [assembly, None]], "90", "CENT")
 
     rodded = Core([[assembly, assembly, assembly], [None, assembly, None]], crd_bank=[["A", None, "ABC"], [None, None, None]])

@@ -497,7 +497,7 @@ class Core():  # pylint: disable=too-many-public-methods
         mod_dim : Card
             The mod_dim card, which must match the core's ray-tracing module dimensions
         assemblies : Dict[str, Assembly]
-            The assemblies, keyed by their names as written
+            The assemblies, keyed by name in upper case, since MPACT input is not case sensitive
         crd_bank : Optional[Card]
             The crd_bank card, whose comments are dropped
         crd_specs : Optional[CrdSpecs]
@@ -523,7 +523,7 @@ class Core():  # pylint: disable=too-many-public-methods
         names = Core._read_map(card, width, symmetry_opt)
         for line, row in zip(card.lines[1:], names):
             for name in row:
-                assert name is None or name in assemblies, f"line {line.number}: assembly {name} is not defined"
+                assert name is None or name.upper() in assemblies, f"line {line.number}: assembly {name} is not defined"
 
         labels = None if crd_bank is None else Core._read_crd_bank(crd_bank, names, symmetry_opt)
 
@@ -539,7 +539,7 @@ class Core():  # pylint: disable=too-many-public-methods
         comments = {key: line.comments for key, line in zip([None, *range(-rows[0], len(names))], card.lines)
                     if line.comments != Comments()}
         try:
-            core = Core([[None if name is None else assemblies[name] for name in row] for row in trim(names)],
+            core = Core([[None if name is None else assemblies[name.upper()] for name in row] for row in trim(names)],
                         symmetry_opt, quarter_sym_opt.upper(), comments=comments,
                         crd_bank=None if labels is None else trim(labels), crd_specs=crd_specs)
         except AssertionError as error:
