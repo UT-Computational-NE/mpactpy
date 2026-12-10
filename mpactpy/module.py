@@ -186,14 +186,15 @@ class Module():
     def from_card(card: Card, pins: Dict[str, Pin]) -> Tuple[str, Module]:
         """ Method for reading a module from a `module` card of an MPACT input deck, the inverse of write_to_string
 
-        The pins are looked up by name.  Each row of the pin map is one line of the card.
+        As MPACT reads the card, the rows must be on the ny lines directly below the `module` line.
+        The pins are looked up by name.
 
         Parameters
         ----------
         card : Card
             The `module` card, as split by split_deck
         pins : Dict[str, Pin]
-            The pins read so far, keyed by name as written
+            The pins read so far, keyed by name in upper case, since MPACT input is not case sensitive
 
         Returns
         -------
@@ -212,12 +213,15 @@ class Module():
         assert len(card.lines) - 1 == ny, f"line {number}: module {name}: {len(card.lines) - 1} rows, expected {ny}"
 
         pin_map = []
-        for line in card.lines[1:]:
+        for i, line in enumerate(card.lines[1:]):
+            assert line.number == number + i + 1, \
+                f"line {line.number}: module {name}: expected row {i + 1} on line {number + i + 1}, " \
+                f"with no comment-only or blank line above it"
             names = expand_repeats(line.tokens, line.number)
             assert len(names) == nx, f"line {line.number}: module {name}: {len(names)} pins, expected {nx}"
             for pin in names:
-                assert pin in pins, f"line {line.number}: module {name}: pin {pin} is not defined"
-            pin_map.append([pins[pin] for pin in names])
+                assert pin.upper() in pins, f"line {line.number}: module {name}: pin {pin} is not defined"
+            pin_map.append([pins[pin.upper()] for pin in names])
 
         comments = {key: line.comments for key, line in zip([None, *range(ny)], card.lines) if line.comments != Comments()}
         try:

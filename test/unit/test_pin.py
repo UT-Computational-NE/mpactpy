@@ -137,7 +137,7 @@ def test_pin_from_card(material, unequal_material):
     pinmesh   = GeneralCylindricalPinMesh([0.5, 1.0], -1.0, 1.0, -1.0, 1.0, [1.0], [1, 1], [8, 8, 8], [1])
     materials = {7: material, 8: unequal_material}
     def read(text):
-        return Pin.from_card(split_deck("GEOM\n" + text)[0].cards[0], {"5": pinmesh}, materials)
+        return Pin.from_card(split_deck("GEOM\n" + text)[0].cards[0], {"5": pinmesh, "MESH": pinmesh}, materials)
 
     comments = {None: Comments(["PIN  ID  MESH / MATS"], "P00 fuel")}
     pin      = Pin(pinmesh, [unequal_material, material, material], comments)
@@ -152,6 +152,7 @@ def test_pin_from_card(material, unequal_material):
     assert read_pin == pin
     assert read_pin.comments == {None: Comments(["above", "between", "last"], "first")}
     assert read("  pin 1\n    5 / 8 7 7\n")[1].comments == {}
+    assert read("  pin 1 Mesh / 8 2*7\n")[1] == pin
 
     for text, match in [("  pin 1 05 / 8 2*7\n",      "^line 2: pin 1: pinmesh 05 is not defined"),
                         ("  pin 1\n    6 / 8 2*7\n",  "^line 3: pin 1: pinmesh 6 is not defined"),
