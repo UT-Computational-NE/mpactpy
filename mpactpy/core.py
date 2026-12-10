@@ -429,7 +429,7 @@ class Core():  # pylint: disable=too-many-public-methods
         if len(self.quarter_sym_opt) > 0:
             string += f" {self.quarter_sym_opt}"
         comments = lift_leading(self.comments)
-        string   = write_line(prefix, string, comments[None])
+        string   = write_line(prefix, string, comments.get(None))
         string  += write_map(self.assembly_map, lambda assembly: str(assembly_mpact_ids[assembly]), comments)
 
         if self.crd_bank is not None:

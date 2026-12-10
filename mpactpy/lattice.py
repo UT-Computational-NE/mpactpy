@@ -182,7 +182,7 @@ class Lattice():
         id_length = max(len(str(module_mpact_ids[module])) for row in self.module_map for module in row)
 
         comments = lift_leading(self.comments)
-        string   = write_line(prefix, f"lattice {lattice_id} {self.nx} {self.ny}", comments[None])
+        string   = write_line(prefix, f"lattice {lattice_id} {self.nx} {self.ny}", comments.get(None))
         for i, row in enumerate(self.module_map):
             modules = [module_mpact_ids[module] for module in row]
             string += write_line(prefix + prefix, list_to_str(modules, id_length), comments.get(i))

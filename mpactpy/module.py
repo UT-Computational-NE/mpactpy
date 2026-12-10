@@ -179,7 +179,7 @@ class Module():
         id_length = max(len(str(pin_mpact_ids[pin])) for row in self.pin_map for pin in row)
 
         comments = lift_leading(self.comments)
-        string   = write_line(prefix, f"module {module_id} {self.nx} {self.ny} {self.nz}", comments[None])
+        string   = write_line(prefix, f"module {module_id} {self.nx} {self.ny} {self.nz}", comments.get(None))
         for i, row in enumerate(self.pin_map):
             pins = [pin_mpact_ids[pin] for pin in row]
             string += write_line(prefix + prefix, list_to_str(pins, id_length), comments.get(i))

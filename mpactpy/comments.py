@@ -80,13 +80,16 @@ def lift_leading(comments: Dict[Any, Comments]) -> Dict[Any, Comments]:
     Returns
     -------
     Dict[Any, Comments]
-        The comments, with the rows' leading comments after the card line's, in row order
+        The comments, with the rows' leading comments after the card line's, in row order,
+        in a new dict if any row had leading comments
     """
 
-    rows    = sorted(key for key in comments if key is not None)
+    rows = sorted(key for key in comments if key is not None and comments[key].leading)
+    if not rows:
+        return comments
     card    = comments.get(None, Comments())
     leading = card.leading + [text for key in rows for text in comments[key].leading]
-    return {None: replace(card, leading=leading)} | {key: replace(comments[key], leading=[]) for key in rows}
+    return comments | {None: Comments(leading, card.inline)} | {key: Comments([], comments[key].inline) for key in rows}
 
 
 def assert_keys_written(comments: Dict[Any, Comments], lines: Collection[Any]) -> None:

@@ -190,7 +190,7 @@ class Assembly():
         assembly_id = 1 if assembly_mpact_ids is None else assembly_mpact_ids[self]
 
         comments = lift_leading(self.comments)
-        string   = write_line(prefix, f"assembly {assembly_id}", comments[None])
+        string   = write_line(prefix, f"assembly {assembly_id}", comments.get(None))
         lattices = [lattice_mpact_ids[lattice] for lattice in self.lattice_map]
         string  += write_line(prefix + prefix, list_to_str(lattices, compress=True), comments.get(0))
         return string
