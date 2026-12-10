@@ -143,7 +143,7 @@ def test_module_from_card(pin, pin_2D, equal_material):
     for text, match in [("  module 1 2 1 1\n    5 05\n",         "^line 3: module 1: pin 05 is not defined"),
                         ("  module 1 2 1 1\n    5 5\n    5 5\n", "^line 2: module 1: 2 rows, expected 1"),
                         ("  module 1 2 1 1\n    5 5 5\n",        "^line 3: module 1: 3 pins, expected 2"),
-                        ("  module 1 1 2 1\n    5\n!c\n    5\n",   "^line 5: module 1: expected row 2 on line 4, with no comment-only or blank line above it"),
+                        ("  module 1 1 2 1\n    5\n!c\n    5\n", "^line 5: module 1: expected row 2 on line 4, with no comment-only or blank line above it"),
                         ("  module 1 1 1 1\n\n    5\n",          "^line 4: module 1: expected row 1 on line 3, with no comment-only or blank line above it"),
                         ("  module 1 0 1 1\n    5\n",            "^line 2: nx ny nz = \\[0, 1, 1\\], expected positive"),
                         ("  module 1 1 0 1\n",                   "^line 2: nx ny nz = \\[1, 0, 1\\], expected positive"),
