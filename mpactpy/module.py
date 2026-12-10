@@ -6,7 +6,7 @@ from math import isclose
 import openmc
 
 from mpactpy.pin import Pin, PinMesh
-from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.comments import Comments, write_line, assert_keys_written, lift_leading
 from mpactpy.deck import Card
 from mpactpy.material import Material
 from mpactpy.utils import list_to_str, unique_instances, is_rectangular, unique, process_parallel_work, \
@@ -25,7 +25,8 @@ class Module():
         nz times in the z-direction
     comments : Dict[Optional[int], Comments]
         The comments of each line of the `module` card
-        (key: None for the `module` line, else the `pin_map` row index)
+        (key: None for the `module` line, else the `pin_map` row index).
+        A row's leading comments are written above the `module` line.
 
     Attributes
     ----------
@@ -48,7 +49,8 @@ class Module():
         The unique materials contained in this module
     comments : Dict[Optional[int], Comments]
         The comments of each line of the `module` card
-        (key: None for the `module` line, else the `pin_map` row index)
+        (key: None for the `module` line, else the `pin_map` row index).
+        A row's leading comments are written above the `module` line.
     """
 
     class Pitch(TypedDict):
@@ -176,10 +178,11 @@ class Module():
 
         id_length = max(len(str(pin_mpact_ids[pin])) for row in self.pin_map for pin in row)
 
-        string = write_line(prefix, f"module {module_id} {self.nx} {self.ny} {self.nz}", self.comments.get(None))
+        comments = lift_leading(self.comments)
+        string   = write_line(prefix, f"module {module_id} {self.nx} {self.ny} {self.nz}", comments[None])
         for i, row in enumerate(self.pin_map):
             pins = [pin_mpact_ids[pin] for pin in row]
-            string += write_line(prefix + prefix, list_to_str(pins, id_length), self.comments.get(i))
+            string += write_line(prefix + prefix, list_to_str(pins, id_length), comments.get(i))
         return string
 
     @staticmethod

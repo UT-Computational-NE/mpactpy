@@ -7,7 +7,7 @@ import openmc
 from mpactpy.module import PinMesh, Module
 from mpactpy.pin import Pin
 from mpactpy.material import Material
-from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.comments import Comments, write_line, assert_keys_written, lift_leading
 from mpactpy.utils import list_to_str, unique_instances, is_rectangular, unique, process_parallel_work, \
                           build_material_sharing_map
 
@@ -21,7 +21,8 @@ class Lattice():
         a 2-D array of modules
     comments : Dict[Optional[int], Comments]
         The comments of each line of the `lattice` card
-        (key: None for the `lattice` line, else the `module_map` row index)
+        (key: None for the `lattice` line, else the `module_map` row index).
+        A row's leading comments are written above the `lattice` line.
 
     Attributes
     ----------
@@ -45,7 +46,8 @@ class Lattice():
         The unique materials contained in this lattice
     comments : Dict[Optional[int], Comments]
         The comments of each line of the `lattice` card
-        (key: None for the `lattice` line, else the `module_map` row index)
+        (key: None for the `lattice` line, else the `module_map` row index).
+        A row's leading comments are written above the `lattice` line.
     """
 
     class Pitch(TypedDict):
@@ -179,10 +181,11 @@ class Lattice():
 
         id_length = max(len(str(module_mpact_ids[module])) for row in self.module_map for module in row)
 
-        string = write_line(prefix, f"lattice {lattice_id} {self.nx} {self.ny}", self.comments.get(None))
+        comments = lift_leading(self.comments)
+        string   = write_line(prefix, f"lattice {lattice_id} {self.nx} {self.ny}", comments[None])
         for i, row in enumerate(self.module_map):
             modules = [module_mpact_ids[module] for module in row]
-            string += write_line(prefix + prefix, list_to_str(modules, id_length), self.comments.get(i))
+            string += write_line(prefix + prefix, list_to_str(modules, id_length), comments.get(i))
         return string
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Lattice:

@@ -106,12 +106,13 @@ def test_assembly_write_to_string(assembly, lattice):
                       "    4*4\n"
     assert output == expected_output
 
-    comments           = {None: Comments(["ASSEMBLY ID"], "P00"), 0: Comments(inline="lattices")}
+    comments           = {None: Comments(["ASSEMBLY ID"], "P00"), 0: Comments(["LATTICES"], "lattices")}
     commented_assembly = Assembly(assembly.lattice_map, comments)
     output = commented_assembly.write_to_string(prefix="  ",
                                                 lattice_mpact_ids={lattice: 4},
                                                 assembly_mpact_ids={assembly: 3})
     expected_output = ("  !ASSEMBLY ID\n"
+                       "  !LATTICES\n"
                        "  assembly 3 !P00\n"
                        "    4*4 !lattices\n")
     assert output == expected_output

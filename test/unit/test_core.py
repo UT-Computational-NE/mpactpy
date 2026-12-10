@@ -204,10 +204,12 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     assert core.nx == 5
     assert core.ny == 5
 
-    comments       = {None: Comments(["CORE SYMMETRY"], "TRIGA"), 2: Comments(inline="M")}
+    comments       = {None: Comments(["CORE SYMMETRY"], "TRIGA"), 3: Comments(["bottom"]), 2: Comments(["middle"], "M")}
     commented_core = Core(core.assembly_map, comments=comments)
     output = commented_core.write_to_string(prefix="  ", assembly_mpact_ids={assembly: 3})
     expected_output = ("  !CORE SYMMETRY\n"
+                       "  !middle\n"
+                       "  !bottom\n"
                        "  core !TRIGA\n"
                        "      3\n"
                        "    3 3 3 !M\n"

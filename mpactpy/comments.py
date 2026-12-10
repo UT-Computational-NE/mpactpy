@@ -67,6 +67,28 @@ def drop_inline(comments: Dict[Any, Comments]) -> Dict[Any, Comments]:
     return comments | {None: replace(comments[None], inline=None)}
 
 
+def lift_leading(comments: Dict[Any, Comments]) -> Dict[Any, Comments]:
+    """ Function for moving the leading comments of a map's rows above its card line
+
+    MPACT reads a map's rows as the lines directly after the card line, so no comment-only line may come between them.
+
+    Parameters
+    ----------
+    comments : Dict[Any, Comments]
+        The comments of each line of the card (key: None for the card line, else the row index)
+
+    Returns
+    -------
+    Dict[Any, Comments]
+        The comments, with the rows' leading comments after the card line's, in row order
+    """
+
+    rows    = sorted(key for key in comments if key is not None)
+    card    = comments.get(None, Comments())
+    leading = card.leading + [text for key in rows for text in comments[key].leading]
+    return {None: replace(card, leading=leading)} | {key: replace(comments[key], leading=[]) for key in rows}
+
+
 def assert_keys_written(comments: Dict[Any, Comments], lines: Collection[Any]) -> None:
     """ Function for asserting that every comment of a card belongs to a line that is written
 
