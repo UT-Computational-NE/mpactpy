@@ -186,8 +186,9 @@ class Core():  # pylint: disable=too-many-public-methods
                 The string that represents the control rod specifications
             """
 
+            # Not compressed: MPACT's crd_specs reader reads r*n as a single n
             materials = [material_mpact_ids[id(m)] for m in self.control_materials]
-            string    = prefix + f"crd_specs {list_to_str(materials, compress=True)}" + \
+            string    = prefix + f"crd_specs {list_to_str(materials)}" + \
                                  f" / {material_mpact_ids[id(self.swap_material)]}" + \
                                  f" / {num_to_str(self.travel_distance)} {self.max_steps}"
             if self.withdraw is not None:
