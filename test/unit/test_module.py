@@ -117,6 +117,7 @@ def test_module_write_to_string(module, pin):
                        "    5 5\n"
                        "    5 5 !S\n")
     assert output == expected_output
+    assert commented_module.write_to_string("  ", {pin: 5}, {module: 3}) == expected_output
 
     commented_module.comments[2] = Comments()
     assert 2 not in comments
