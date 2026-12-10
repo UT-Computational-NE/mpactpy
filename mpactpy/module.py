@@ -187,7 +187,7 @@ class Module():
         """ Method for reading a module from a `module` card of an MPACT input deck, the inverse of write_to_string
 
         As MPACT reads the card, the rows must be on the ny lines directly below the `module` line.
-        The pins are looked up by name.
+        The comments of the `module` line are keyed by None, and those of each row by the row index.
 
         Parameters
         ----------
