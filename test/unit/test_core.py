@@ -283,7 +283,7 @@ def test_core_from_card(core, assembly, material, unequal_material):
             read_core("  core\n  3\n", {"3": sliced}, mod_dim=f"  mod_dim {mod_dim}\n")
 
     materials = {7: material, 8: unequal_material}
-    crd_specs = Core.CrdSpecs([unequal_material, material], material, 38.1, 960, "top")
+    crd_specs = Core.CrdSpecs([unequal_material, material, material], material, 38.1, 960, "top")
     read      = read_crd_specs(crd_specs.write_to_string("  ", {id(material): 7, id(unequal_material): 8}), materials)
     assert read == crd_specs
     assert read_core(rodded.write_to_string("  ", {assembly: 3}), {"3": assembly}, read).crd_specs is read
