@@ -474,8 +474,9 @@ class Core():  # pylint: disable=too-many-public-methods
         """
 
         assembly_map, first_row = self._trim_empty_boundary(self.assembly_map)
-        assert_keys_written(self.comments, range(first_row, first_row + len(assembly_map)))
-        assert_keys_written(self.crd_bank_comments, range(first_row, first_row + len(assembly_map)))
+        written_rows            = range(first_row, first_row + len(assembly_map))
+        assert_keys_written(self.comments,          written_rows)
+        assert_keys_written(self.crd_bank_comments, written_rows)
         assert self.crd_bank is not None or not self.crd_bank_comments, \
             f"crd_bank_comments = {self.crd_bank_comments}, expected none without a crd_bank"
 

@@ -219,15 +219,19 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     assert 0 not in comments
     with pytest.raises(AssertionError):
         commented_core.write_to_string(assembly_mpact_ids={assembly: 3})
+    del commented_core.comments[0]
+    commented_core.comments[4] = Comments()
+    with pytest.raises(AssertionError):
+        commented_core.write_to_string(assembly_mpact_ids={assembly: 3})
 
     bank_comments = {None: Comments(["BANKS"], "banks"), 1: Comments(inline="A"), 2: Comments(inline="B")}
     core = Core([[None, None,     None,     None    ],
                  [None, assembly, assembly, assembly],
                  [None, None,     assembly, None    ]],
-                crd_bank  = [[None, None, None, None ],
-                             [None, "A",  None, "ABC"],
-                             [None, None, None, None ]],
-                crd_specs = Core.CrdSpecs([unequal_material, material, material], material, 38.1, 960, "top"),
+                crd_bank          = [[None, None, None, None ],
+                                     [None, "A",  None, "ABC"],
+                                     [None, None, None, None ]],
+                crd_specs         = Core.CrdSpecs([unequal_material, material, material], material, 38.1, 960, "top"),
                 crd_bank_comments = bank_comments)
 
     output = core.write_to_string(prefix="  ",
@@ -242,6 +246,10 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     assert output == expected_output
     core.crd_bank_comments[0] = Comments()
     assert 0 not in bank_comments
+    with pytest.raises(AssertionError):
+        core.write_to_string(assembly_mpact_ids={assembly: 3})
+    del core.crd_bank_comments[0]
+    core.crd_bank_comments[3] = Comments()
     with pytest.raises(AssertionError):
         core.write_to_string(assembly_mpact_ids={assembly: 3})
     with pytest.raises(AssertionError):
