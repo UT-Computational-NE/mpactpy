@@ -462,8 +462,7 @@ class Core():  # pylint: disable=too-many-public-methods
         def write_map(core_map: List[List[Any]], to_str: Callable[[Any], str],
                       comments: Dict[Optional[int], Comments]) -> str:
             core_map, _ = self._trim_empty_boundary(core_map)
-            rows        = [["" if assembly is None else to_str(value) for value, assembly in zip(values, assemblies)]
-                           for values, assemblies in zip(core_map, assembly_map)]
+            rows        = [["-" if value is None else to_str(value) for value in values] for values in core_map]
             length      = max(len(entry) for row in rows for entry in row)
             return "".join(write_line(prefix + "  ", list_to_str(row, length).rstrip(), comments.get(i))
                            for i, row in enumerate(rows, start=first_row))
@@ -478,7 +477,7 @@ class Core():  # pylint: disable=too-many-public-methods
 
         if self.crd_bank is not None:
             string += prefix + "crd_bank\n"
-            string += write_map(self.crd_bank, lambda label: "-" if label is None else label, {})
+            string += write_map(self.crd_bank, lambda label: label, {})
         return string
 
 

@@ -183,9 +183,9 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     output = core.write_to_string(prefix="  ",
                                   assembly_mpact_ids={assembly: 3})
     expected_output = "  core\n" + \
-                      "      3\n" + \
+                      "    - 3 -\n" + \
                       "    3 3 3\n" + \
-                      "      3\n"
+                      "    - 3 -\n"
     assert output == expected_output
 
     # Tests trimming of empty Rows and Columns
@@ -198,9 +198,9 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     output = core.write_to_string(prefix="  ",
                                   assembly_mpact_ids={assembly: 3})
     expected_output = "  core\n" + \
-                      "      3\n" + \
+                      "    - 3 -\n" + \
                       "    3 3 3\n" + \
-                      "      3\n"
+                      "    - 3 -\n"
     assert output == expected_output
     assert core.nx == 5
     assert core.ny == 5
@@ -210,9 +210,9 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     output = commented_core.write_to_string(prefix="  ", assembly_mpact_ids={assembly: 3})
     expected_output = ("  !CORE SYMMETRY\n"
                        "  core !TRIGA\n"
-                       "      3\n"
+                       "    - 3 -\n"
                        "    3 3 3 !M\n"
-                       "      3\n")
+                       "    - 3 -\n")
     assert output == expected_output
 
     commented_core.comments[0] = Comments()
@@ -232,10 +232,10 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
                                   assembly_mpact_ids={assembly: 3})
     expected_output = "  core\n" + \
                       "    3 3 3\n" + \
-                      "      3\n" + \
+                      "    - 3 -\n" + \
                       "  crd_bank\n" + \
                       "    A   -   ABC\n" + \
-                      "        -\n"
+                      "    -   -   -\n"
     assert output == expected_output
     output = core.crd_specs.write_to_string(prefix="  ", material_mpact_ids={id(material): 7, id(unequal_material): 8})
     assert output == "  crd_specs 8 2*7 / 7 / 38.1 960 / top\n"
@@ -269,6 +269,8 @@ def test_core_from_card(core, assembly, material, unequal_material):
 
     rodded = Core([[assembly, assembly, assembly], [None, assembly, None]], crd_bank=[["A", None, "ABC"], [None, None, None]])
     assert read_core(rodded.write_to_string("  ", {assembly: 3}), {"3": assembly}) == rodded
+    staircase = Core([[assembly, assembly, assembly], [None, assembly, assembly]], crd_bank=[["A", None, None], [None, None, "B"]])
+    assert read_core(staircase.write_to_string("  ", {assembly: 3}), {"3": assembly}) == staircase
     assert read_core("  core\n  3 3 3\n  3\n  CRD_BANK 360 !banks\n  A - ABC\n  - !none\n", {"3": assembly}) == rodded
     read = read_core("  core\n  - - - - -\n  - 3 3 3 - !T\n  - - 3 - - !M\n  - - - - -\n"
                      "  crd_bank\n  - - - - -\n  - A - ABC -\n  - - - - -\n  - - - - -\n", {"3": assembly})
