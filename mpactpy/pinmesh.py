@@ -15,8 +15,10 @@ import numpy as np
 
 from mpactpy.material import Material
 from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written
+from mpactpy.deck import Card
 from mpactpy.utils import relative_round, list_to_str, ROUNDING_RELATIVE_TOLERANCE as TOL, \
-                          temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring
+                          temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring, \
+                          expand_repeats, to_float, to_int
 
 
 # =======================================
@@ -346,6 +348,52 @@ class PinMesh(ABC):
         str
             The string that represents the pin mesh
         """
+
+    @staticmethod
+    @abstractmethod
+    def from_card(card: Card) -> Tuple[str, PinMesh]:
+        """ Method for reading a pin mesh from a pinmesh card of an MPACT input deck, the inverse of write_to_string
+
+        The card may run onto more lines.  The comments of its continuation lines become comment-only
+        lines above the card.
+
+        Parameters
+        ----------
+        card : Card
+            The pinmesh card, as split by split_deck
+
+        Returns
+        -------
+        Tuple[str, PinMesh]
+            The pin mesh name, as written, and the pin mesh
+        """
+
+    @staticmethod
+    def _read_header(card: Card) -> Tuple[str, str]:
+        number = card.number
+        tokens = [token for line in card.lines for token in line.tokens][:3]
+        assert tokens[0].lower() == "pinmesh", f"line {number}: expected pinmesh, found {tokens[0]}"
+        assert len(tokens) == 3, f"line {number}: expected a pinmesh name and type"
+        return tokens[1], tokens[2]
+
+    @staticmethod
+    def _read_card(card: Card, mesh_type: str) -> Tuple[str, List[List[Tuple[str, int]]], Dict[Optional[int], Comments]]:
+        name, card_type = PinMesh._read_header(card)
+        assert card_type.lower() == mesh_type, f"line {card.number}: pinmesh type = {card_type}, expected {mesh_type}"
+
+        lists = [[]]
+        for line, token in [(line, token) for line in card.lines for token in line.tokens][3:]:
+            for i, value in enumerate(token.split("/")):
+                if i > 0:
+                    lists.append([])
+                lists[-1] += [(repeat, line.number) for repeat in expand_repeats(value.split(), line.number)]
+        assert len(lists) == 6, f"line {card.number}: found {len(lists)} lists, expected 6"
+
+        first    = card.lines[0].comments
+        leading  = first.leading + [text for line in card.lines[1:]
+                                    for text in line.comments.leading + [line.comments.inline] if text is not None]
+        comments = {None: Comments(leading, first.inline)} if leading or first.inline is not None else {}
+        return name, lists, comments
 
     @abstractmethod
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[PinMesh, List[int]]:
@@ -680,6 +728,17 @@ class RectangularPinMesh(PinMesh):
                +  f"{list_to_str(self._ndivz, compress=True)}"
 
         return write_line(prefix, string, self.comments.get(None))
+
+    @staticmethod
+    def from_card(card: Card) -> Tuple[str, RectangularPinMesh]:
+        name, lists, comments = PinMesh._read_card(card, "rec")
+        xvals, yvals, zvals   = ([to_float(*value) for value in values] for values in lists[:3])
+        ndivx, ndivy, ndivz   = ([to_int(*value) for value in values] for values in lists[3:])
+        try:
+            pinmesh = RectangularPinMesh(xvals, yvals, zvals, ndivx, ndivy, ndivz, comments)
+        except (AssertionError, ValueError) as error:
+            raise type(error)(f"line {card.number}: {error}") from error
+        return name, pinmesh
 
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[RectangularPinMesh, List[int]]:
         """Return a copy with additional Cartesian material interfaces.
@@ -1072,6 +1131,18 @@ class GeneralCylindricalPinMesh(PinMesh):
 
         return write_line(prefix, string, self.comments.get(None))
 
+    @staticmethod
+    def from_card(card: Card) -> Tuple[str, GeneralCylindricalPinMesh]:
+        name, lists, comments = PinMesh._read_card(card, "gcyl")
+        r, bounds, zvals      = ([to_float(*value) for value in values] for values in lists[:3])
+        ndivr, ndiva, ndivz   = ([to_int(*value) for value in values] for values in lists[3:])
+        assert len(bounds) == 4, f"line {card.number}: bounds = {bounds}, expected xMin xMax yMin yMax"
+        try:
+            pinmesh = GeneralCylindricalPinMesh(r, *bounds, zvals, ndivr, ndiva, ndivz, comments)
+        except (AssertionError, ValueError) as error:
+            raise type(error)(f"line {card.number}: {error}") from error
+        return name, pinmesh
+
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[GeneralCylindricalPinMesh, List[int]]:
         """Return a copy with additional radial and axial material interfaces.
 
@@ -1266,3 +1337,25 @@ class GeneralCylindricalPinMesh(PinMesh):
 
         _ = material_cache
         raise NotImplementedError("Overlay not implemented for GeneralCylindricalPinMesh")
+
+
+def pinmesh_from_card(card: Card) -> Tuple[str, PinMesh]:
+    """ Function for reading a pin mesh from a pinmesh card of an MPACT input deck, with the class its type names
+
+    Parameters
+    ----------
+    card : Card
+        The pinmesh card, as split by split_deck
+
+    Returns
+    -------
+    Tuple[str, PinMesh]
+        The pin mesh name, as written, and the pin mesh
+    """
+
+    pinmesh_classes = {"rec": RectangularPinMesh, "gcyl": GeneralCylindricalPinMesh}
+    # pylint: disable-next=protected-access
+    mesh_type = PinMesh._read_header(card)[1]
+    if mesh_type.lower() not in pinmesh_classes:
+        raise NotImplementedError(f"line {card.number}: pinmesh type {mesh_type} is not supported")
+    return pinmesh_classes[mesh_type.lower()].from_card(card)

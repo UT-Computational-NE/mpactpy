@@ -182,9 +182,9 @@ def test_material_write_to_string(material):
     with pytest.raises(AssertionError):
         Comments(inline="line\nbreak")
 
-def test_material_read_from_card():
+def test_material_from_card():
     def read(text):
-        return Material.read_from_card(split_deck("MATERIAL\n" + text)[0].cards[0])
+        return Material.from_card(split_deck("MATERIAL\n" + text)[0].cards[0])
 
     specs    = Material.MPACTSpecs(is_depletable=True, has_resonance=True, is_fuel=True)
     comments = {None: Comments(["FUEL"], "uo2"), "O16": Comments(["oxygen", ""], "O-16")}
