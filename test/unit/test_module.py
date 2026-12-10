@@ -103,7 +103,9 @@ def test_module_write_to_string(module, pin):
                       "    5 5\n"
     assert output == expected_output
 
-    comments         = {None: Comments(["MODULE  ID  NX NY NZ"], "P00 water"), 1: Comments(["row 2"], "S"), 0: Comments(["row 1"])}
+    comments         = {None: Comments(["MODULE  ID  NX NY NZ"], "P00 water"),
+                        1:    Comments(["row 2"], "S"),
+                        0:    Comments(["row 1"])}
     commented_module = Module(1, module.pin_map, comments)
     output = commented_module.write_to_string(prefix="  ",
                                               pin_mpact_ids={pin: 5},
