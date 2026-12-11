@@ -130,7 +130,7 @@ def test_module_from_card(pin, pin_2D, equal_material):
     def read(text):
         return Module.from_card(split_deck("GEOM\n" + text)[0].cards[0], pins)
 
-    comments = {None: Comments(["MODULE  ID  NX NY NZ"], "P00 water"), 1: Comments(inline="S")}
+    comments = {None: Comments(["MODULE  ID  NX NY NZ"], "P00 water"), 1: Comments(["row 2"], "S")}
     module   = Module(3, [[other, pin], [pin, pin]], comments)
     name, read_module = read(module.write_to_string("  ", {pin: 5, other: 7}, {module: 30}))
     assert name == "30"
