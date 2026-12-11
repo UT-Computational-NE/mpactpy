@@ -48,7 +48,8 @@ class Core():  # pylint: disable=too-many-public-methods
         The control rod specifications
     crd_bank_comments : Dict[Optional[int], Comments]
         The comments of each line of the `crd_bank` card
-        (key: None for the `crd_bank` line, else the `crd_bank` row index)
+        (key: None for the `crd_bank` line, else the `crd_bank` row index).
+        A row's leading comments are written above the `crd_bank` line.
 
     Attributes
     ----------
@@ -102,6 +103,7 @@ class Core():  # pylint: disable=too-many-public-methods
         The comments of each line of the `crd_bank` card
         (key: None for the `crd_bank` line, else the `crd_bank` row index).
         Rows that are all empty in assembly_map at the edges of the map are not written and take no comments.
+        A row's leading comments are written above the `crd_bank` line.
     """
 
     SymmetryOption = Literal["360", "90", ""]
@@ -505,8 +507,9 @@ class Core():  # pylint: disable=too-many-public-methods
         string  += write_map(self.assembly_map, lambda assembly: str(assembly_mpact_ids[assembly]), comments)
 
         if self.crd_bank is not None:
-            string += write_line(prefix, "crd_bank", self.crd_bank_comments.get(None))
-            string += write_map(self.crd_bank, str, self.crd_bank_comments)
+            bank_comments = lift_leading(self.crd_bank_comments)
+            string       += write_line(prefix, "crd_bank", bank_comments.get(None))
+            string       += write_map(self.crd_bank, str, bank_comments)
         return string
 
 

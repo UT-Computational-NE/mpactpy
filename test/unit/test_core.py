@@ -229,7 +229,7 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     with pytest.raises(AssertionError):
         commented_core.write_to_string(assembly_mpact_ids={assembly: 3})
 
-    bank_comments = {None: Comments(["BANKS"], "banks"), 1: Comments(inline="A"), 2: Comments(inline="B")}
+    bank_comments = {None: Comments(["BANKS"], "banks"), 1: Comments(inline="A"), 2: Comments(["below"], "B")}
     core = Core([[None, None,     None,     None    ],
                  [None, assembly, assembly, assembly],
                  [None, None,     assembly, None    ]],
@@ -245,6 +245,7 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
                       "    3 3 3\n" + \
                       "    - 3 -\n" + \
                       "  !BANKS\n" + \
+                      "  !below\n" + \
                       "  crd_bank !banks\n" + \
                       "    A   -   ABC !A\n" + \
                       "    -   -   - !B\n"
