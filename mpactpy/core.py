@@ -12,7 +12,7 @@ from mpactpy.pin import Pin
 from mpactpy.module import Module
 from mpactpy.lattice import Lattice
 from mpactpy.assembly import Assembly
-from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.comments import Comments, write_line, assert_keys_written, lift_leading
 from mpactpy.deck import Card
 from mpactpy.utils import list_to_str, num_to_str, relative_round, unique_instances, is_rectangular, unique, \
                           process_parallel_work, build_material_sharing_map, expand_repeats, to_float, to_int, \
@@ -39,7 +39,8 @@ class Core():  # pylint: disable=too-many-public-methods
         a minimum axial thickness is required.
     comments : Dict[Optional[int], Comments]
         The comments of each line of the `core` card
-        (key: None for the `core` line, else the `assembly_map` row index)
+        (key: None for the `core` line, else the `assembly_map` row index).
+        A row's leading comments are written above the `core` line.
     crd_bank : Optional[List[List[Optional[str]]]]
         2-D map of the control bank labels, the same shape as assembly_map
         (None where there is no control rod, and wherever there is no assembly)
@@ -88,6 +89,7 @@ class Core():  # pylint: disable=too-many-public-methods
         The comments of each line of the `core` card
         (key: None for the `core` line, else the `assembly_map` row index).
         Rows that are all empty at the edges of the map are not written and take no comments.
+        A row's leading comments are written above the `core` line.
     crd_bank : Optional[List[List[Optional[str]]]]
         2-D map of the control bank labels
         (None where there is no control rod, and wherever there is no assembly)
@@ -186,8 +188,9 @@ class Core():  # pylint: disable=too-many-public-methods
                 The string that represents the control rod specifications
             """
 
+            # Not compressed: MPACT's crd_specs reader reads r*n as a single n
             materials = [material_mpact_ids[id(m)] for m in self.control_materials]
-            string    = prefix + f"crd_specs {list_to_str(materials, compress=True)}" + \
+            string    = prefix + f"crd_specs {list_to_str(materials)}" + \
                                  f" / {material_mpact_ids[id(self.swap_material)]}" + \
                                  f" / {num_to_str(self.travel_distance)} {self.max_steps}"
             if self.withdraw is not None:
@@ -473,8 +476,9 @@ class Core():  # pylint: disable=too-many-public-methods
             string += f" {self.symmetry_opt}"
         if len(self.quarter_sym_opt) > 0:
             string += f" {self.quarter_sym_opt}"
-        string  = write_line(prefix, string, self.comments.get(None))
-        string += write_map(self.assembly_map, lambda assembly: str(assembly_mpact_ids[assembly]), self.comments)
+        comments = lift_leading(self.comments)
+        string   = write_line(prefix, string, comments.get(None))
+        string  += write_map(self.assembly_map, lambda assembly: str(assembly_mpact_ids[assembly]), comments)
 
         if self.crd_bank is not None:
             string += prefix + "crd_bank\n"
