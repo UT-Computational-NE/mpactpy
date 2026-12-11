@@ -8,7 +8,7 @@ from mpactpy.lattice import PinMesh, Lattice
 from mpactpy.module import Module
 from mpactpy.pin import Pin
 from mpactpy.material import Material
-from mpactpy.comments import Comments, write_line, assert_keys_written
+from mpactpy.comments import Comments, write_line, assert_keys_written, lift_leading
 from mpactpy.deck import Card
 from mpactpy.utils import list_to_str, unique_instances, unique, process_parallel_work, build_material_sharing_map, \
                           expand_repeats
@@ -23,7 +23,8 @@ class Assembly():
         1-D array of lattice names
     comments : Dict[Optional[int], Comments]
         The comments of each line of the `assembly` card
-        (key: None for the `assembly` line, 0 for the line of lattices)
+        (key: None for the `assembly` line, 0 for the line of lattices).
+        The leading comments of the line of lattices are written above the `assembly` line.
 
     Attributes
     ----------
@@ -49,7 +50,8 @@ class Assembly():
         The unique materials contained in this assembly
     comments : Dict[Optional[int], Comments]
         The comments of each line of the `assembly` card
-        (key: None for the `assembly` line, 0 for the line of lattices)
+        (key: None for the `assembly` line, 0 for the line of lattices).
+        The leading comments of the line of lattices are written above the `assembly` line.
     """
 
     class Pitch(TypedDict):
@@ -193,9 +195,10 @@ class Assembly():
 
         assembly_id = 1 if assembly_mpact_ids is None else assembly_mpact_ids[self]
 
-        string = write_line(prefix, f"assembly {assembly_id}", self.comments.get(None))
+        comments = lift_leading(self.comments)
+        string   = write_line(prefix, f"assembly {assembly_id}", comments.get(None))
         lattices = [lattice_mpact_ids[lattice] for lattice in self.lattice_map]
-        string += write_line(prefix + prefix, list_to_str(lattices, compress=True), self.comments.get(0))
+        string  += write_line(prefix + prefix, list_to_str(lattices, compress=True), comments.get(0))
         return string
 
     @staticmethod

@@ -116,6 +116,13 @@ def test_lattice_write_to_string(lattice, module):
                        "    2 2 !S\n")
     assert output == expected_output
 
+    output = Lattice(lattice.module_map, {1: Comments(["row 2"])}).write_to_string("  ", {module: 2}, {lattice: 4})
+    expected_output = ("  !row 2\n"
+                       "  lattice 4 2 2\n"
+                       "    2 2\n"
+                       "    2 2\n")
+    assert output == expected_output
+
     commented_lattice.comments[2] = Comments()
     assert 2 not in comments
     with pytest.raises(AssertionError):

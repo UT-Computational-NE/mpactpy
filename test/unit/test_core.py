@@ -205,10 +205,15 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     assert core.nx == 5
     assert core.ny == 5
 
-    comments       = {None: Comments(["CORE SYMMETRY"], "TRIGA"), 2: Comments(inline="M")}
+    comments       = {None: Comments(["CORE SYMMETRY"], "TRIGA"),
+                      3:    Comments(["bottom"]),
+                      2:    Comments(inline="M"),
+                      1:    Comments(["top"])}
     commented_core = Core(core.assembly_map, comments=comments)
     output = commented_core.write_to_string(prefix="  ", assembly_mpact_ids={assembly: 3})
     expected_output = ("  !CORE SYMMETRY\n"
+                       "  !top\n"
+                       "  !bottom\n"
                        "  core !TRIGA\n"
                        "    - 3 -\n"
                        "    3 3 3 !M\n"
@@ -255,7 +260,7 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     with pytest.raises(AssertionError):
         Core(core.assembly_map, crd_bank_comments={None: Comments(inline="banks")}).write_to_string("", {assembly: 3})
     output = core.crd_specs.write_to_string(prefix="  ", material_mpact_ids={id(material): 7, id(unequal_material): 8})
-    assert output == "  crd_specs 8 2*7 / 7 / 38.1 960 / top\n"
+    assert output == "  crd_specs 8 7 7 / 7 / 38.1 960 / top\n"
 
     specs_comments = {None: Comments(["CRD_SPECS CONTROL_MAT"], "rods")}
     crd_specs      = Core.CrdSpecs([material], material, 38.1, 960, comments=specs_comments)
@@ -317,7 +322,8 @@ def test_core_from_card(core, assembly, material, unequal_material):
             read_core("  core\n  3\n", {"3": sliced}, mod_dim=f"  mod_dim {mod_dim}\n")
 
     materials = {7: material, 8: unequal_material}
-    crd_specs = Core.CrdSpecs([unequal_material, material], material, 38.1, 960, "top", {None: Comments(["CRD"], "rods")})
+    crd_specs = Core.CrdSpecs([unequal_material, material, material], material, 38.1, 960, "top",
+                              {None: Comments(["CRD"], "rods")})
     read      = read_crd_specs(crd_specs.write_to_string("  ", {id(material): 7, id(unequal_material): 8}), materials)
     assert read == crd_specs
     assert read.comments == crd_specs.comments

@@ -103,16 +103,21 @@ def test_module_write_to_string(module, pin):
                       "    5 5\n"
     assert output == expected_output
 
-    comments         = {None: Comments(["MODULE  ID  NX NY NZ"], "P00 water"), 1: Comments(inline="S")}
+    comments         = {None: Comments(["MODULE  ID  NX NY NZ"], "P00 water"),
+                        1:    Comments(["row 2"], "S"),
+                        0:    Comments(["row 1"])}
     commented_module = Module(1, module.pin_map, comments)
     output = commented_module.write_to_string(prefix="  ",
                                               pin_mpact_ids={pin: 5},
                                               module_mpact_ids={module: 3})
     expected_output = ("  !MODULE  ID  NX NY NZ\n"
+                       "  !row 1\n"
+                       "  !row 2\n"
                        "  module 3 2 2 1 !P00 water\n"
                        "    5 5\n"
                        "    5 5 !S\n")
     assert output == expected_output
+    assert commented_module.write_to_string("  ", {pin: 5}, {module: 3}) == expected_output
 
     commented_module.comments[2] = Comments()
     assert 2 not in comments
@@ -130,7 +135,7 @@ def test_module_from_card(pin, pin_2D, equal_material):
     name, read_module = read(module.write_to_string("  ", {pin: 5, other: 7}, {module: 30}))
     assert name == "30"
     assert read_module == module
-    assert read_module.comments == comments
+    assert read_module.comments == {None: Comments(["MODULE  ID  NX NY NZ", "row 2"], "P00 water"), 1: Comments([], "S")}
     assert read_module.pin_map[0][0] is other and read_module.pin_map[1][1] is pin
 
     name, read_module = read("  !above\n  MODULE 0000 2 2 1 !P00 water\n    7 5 !top\n  !between\n    2*5\n")
