@@ -83,9 +83,9 @@ GEOM
     4*1
 
   core
-      1
+    - 1 -
     1 1 1
-      1
+    - 1 -
 
 XSEC
   xslib ORNL mpact_lib.fmt
@@ -158,9 +158,9 @@ GEOM
     4*1
 
   core
-      1
+    - 1 -
     1 1 1
-      1
+    - 1 -
 
 XSEC
   xslib ORNL mpact_lib.fmt
