@@ -158,7 +158,7 @@ class Pin():
         card : Card
             The `pin` card, as split by split_deck
         pinmeshes : Dict[str, PinMesh]
-            The pin meshes read so far, keyed by name as written
+            The pin meshes read so far, keyed by name in upper case, since MPACT input is not case sensitive
         materials : Dict[int, Material]
             The materials read so far, keyed by MPACT ID
 
@@ -177,8 +177,8 @@ class Pin():
             f"line {number}: expected pin <pin_name> <pinmesh_name> / <mat_id_list>"
 
         name, (line, pinmesh_name) = tokens[1], entries[2]
-        assert pinmesh_name in pinmeshes, f"line {line.number}: pin {name}: pinmesh {pinmesh_name} is not defined"
-        pinmesh = pinmeshes[pinmesh_name]
+        assert pinmesh_name.upper() in pinmeshes, f"line {line.number}: pin {name}: pinmesh {pinmesh_name} is not defined"
+        pinmesh = pinmeshes[pinmesh_name.upper()]
 
         mpact_ids = [(line, to_int(repeat, line.number)) for line, value in entries[4:]
                      for repeat in expand_repeats([value], line.number)]

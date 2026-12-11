@@ -138,15 +138,18 @@ def test_module_from_card(pin, pin_2D, equal_material):
     assert read_module.comments == {None: Comments(["MODULE  ID  NX NY NZ", "row 2"], "P00 water"), 1: Comments([], "S")}
     assert read_module.pin_map[0][0] is other and read_module.pin_map[1][1] is pin
 
-    name, read_module = read("  !above\n  MODULE 0000 2 2 1 !P00 water\n    7 5 !top\n  !between\n    2*5\n")
+    name, read_module = read("  !above\n  MODULE 0000 2 2 1 !P00 water\n    7 5 !top\n    2*5\n")
     assert name == "0000"
     assert read_module == Module(1, [[other, pin], [pin, pin]])
-    assert read_module.comments == {None: Comments(["above"], "P00 water"), 0: Comments([], "top"), 1: Comments(["between"])}
+    assert read_module.comments == {None: Comments(["above"], "P00 water"), 0: Comments([], "top")}
     assert read("  module 1 1 1 1\n    5\n")[1].comments == {}
+    assert read("  module 1 1 1 1\n    2d\n")[1] == Module(1, [[pin_2D]])
 
     for text, match in [("  module 1 2 1 1\n    5 05\n",         "^line 3: module 1: pin 05 is not defined"),
                         ("  module 1 2 1 1\n    5 5\n    5 5\n", "^line 2: module 1: 2 rows, expected 1"),
                         ("  module 1 2 1 1\n    5 5 5\n",        "^line 3: module 1: 3 pins, expected 2"),
+                        ("  module 1 1 2 1\n    5\n!c\n    5\n", "^line 5: module 1: expected row 2 on line 4, with no comment-only or blank line above it"),
+                        ("  module 1 1 1 1\n\n    5\n",          "^line 4: module 1: expected row 1 on line 3, with no comment-only or blank line above it"),
                         ("  module 1 0 1 1\n    5\n",            "^line 2: nx ny nz = \\[0, 1, 1\\], expected positive"),
                         ("  module 1 1 0 1\n",                   "^line 2: nx ny nz = \\[1, 0, 1\\], expected positive"),
                         ("  module 1 1 1 0\n    5\n",            "^line 2: nx ny nz = \\[1, 1, 0\\], expected positive"),
