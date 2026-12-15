@@ -776,12 +776,18 @@ class Material():
 
         assert_keys_written(self.comments, mpact_composition.keys() & MPACT_SUPPORTED_ISOTOPE_IDS.keys())
 
+        # The density of number densities is that of the isotopes written, as a reader computes it
+        density = self.density if self.percents is not None else \
+                  sum(amount * 1e24 * atomic_mass(iso) / AVOGADRO
+                      for iso, amount in mpact_composition.items() if iso in MPACT_SUPPORTED_ISOTOPE_IDS)
+
         unit_tag = "" if self.percents is None else f" ({self.percent_unit})"
         mpact_id = 1 if mpact_ids is None else mpact_ids[id(self)]
         quote    = '"' if self.name is not None and " " in self.name else ""
-        name_tag = "" if self.name is None else f"{quote}{self.name}{quote} "
+        # MPACT names an unnamed material 'MAT <id>'
+        name_tag = "" if self.name in (None, f"MAT {mpact_id}") else f"{quote}{self.name}{quote} "
         string = write_line(prefix, f"mat {mpact_id} {self._mpact_specs.material_type} {name_tag}"
-                                    f"{self.density} g/cc {temperature} {self._temperature_unit}{unit_tag} \\",
+                                    f"{density} g/cc {temperature} {self._temperature_unit}{unit_tag} \\",
                             self.comments.get(None))
 
         for iso, amount in sorted(mpact_composition.items()):

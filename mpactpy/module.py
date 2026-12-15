@@ -205,7 +205,7 @@ class Module():
             The module name, as written, and the module
         """
 
-        number, header = card.number, card.lines[0].tokens
+        number, header = card.number, expand_repeats(card.lines[0].tokens, card.number)
         assert header[0].lower() == "module", f"line {number}: expected module, found {header[0]}"
         if len(header) == 6 and header[5].upper() in ("FULL", "NE", "NW", "SE", "SW"):
             raise NotImplementedError(f"line {number}: the <modsym> input {header[5]} is not supported")

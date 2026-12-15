@@ -144,6 +144,7 @@ def test_module_from_card(pin, pin_2D, equal_material):
     assert read_module.comments == {None: Comments(["above"], "P00 water"), 0: Comments([], "top")}
     assert read("  module 1 1 1 1\n    5\n")[1].comments == {}
     assert read("  module 1 1 1 1\n    2d\n")[1] == Module(1, [[pin_2D]])
+    assert read("  module 1 3*1\n    5\n") == ("1", Module(1, [[pin]]))
 
     for text, match in [("  module 1 2 1 1\n    5 05\n",         "^line 3: module 1: pin 05 is not defined"),
                         ("  module 1 2 1 1\n    5 5\n    5 5\n", "^line 2: module 1: 2 rows, expected 1"),

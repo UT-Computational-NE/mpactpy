@@ -391,8 +391,13 @@ def test_pinmesh_from_card():
     assert read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n")[1].comments == {}
     assert read_pinmesh("  !above\n  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n")[1].comments == {None: Comments(["above"])}
 
-    with pytest.raises(NotImplementedError, match="^line 2: pinmesh type cyl"):
-        read_pinmesh("  pinmesh 1 cyl 0.5 / 1.26 / 1.0 / 1 / 8 8 / 1\n")
+    assert read_pinmesh("  pinmesh 1 CYL 0.5 / 1.26 / 1.0 / 1 / 8 8 / 1\n")[1] == \
+           GeneralCylindricalPinMesh([0.5], -0.63, 0.63, -0.63, 0.63, [1.0], [1], [8, 8], [1])
+
+    with pytest.raises(NotImplementedError, match="^line 2: pinmesh type hcyl"):
+        read_pinmesh("  pinmesh 1 hcyl 0.5 / 1.26 / 1.0 / 1 / 8 8 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2: pitch = \\[1.26, 1.26\\], expected one value"):
+        read_pinmesh("  pinmesh 1 cyl 0.5 / 1.26 1.26 / 1.0 / 1 / 8 8 / 1\n")
     with pytest.raises(AssertionError, match="^line 2:"):
         read_pinmesh("  pin 1 1 / 1 2\n")
     with pytest.raises(AssertionError, match="^line 2: pinmesh type = gcyl"):
