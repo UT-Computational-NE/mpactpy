@@ -177,6 +177,7 @@ def test_material_write_to_string(material):
         commented_material.write_to_string()
     with pytest.raises(AssertionError):
         Material(300.0, {"H1": 1e-3, "As75": 1e-9}, comments={"As75": Comments()}).write_to_string()
+    assert Material(300.0, {"H1": 1e-3, "As75": 1e-9}).write_to_string() == Material(300.0, {"H1": 1e-3}).write_to_string()
     with pytest.raises(AssertionError):
         Comments(["line\nbreak"])
     with pytest.raises(AssertionError):
@@ -221,6 +222,7 @@ def test_material_from_card():
                                               "    1001 2.0\n"
                                               "    8016 1.0 !mixed\n"
                                               "    92235 0.001\n")
+    assert material.write_to_string("  ", {id(material): 5}).startswith("  mat 5 9 1.5 g/cc 20.0 C (at%) \\ !water\n")
     _, material = read("  mat 6 1 \"M6\" 9.9 g/cc \\\n    1001 1.0d-3\n")
     assert isclose(material.density, 1.673532838e-03, rel_tol=TOL)
     assert material.write_to_string("  ") == ("  mat 1 1 M6 0.0016735328383423573 g/cc 293.15 K \\\n"

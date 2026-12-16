@@ -1129,9 +1129,14 @@ class GeneralCylindricalPinMesh(PinMesh):
 
     @staticmethod
     def from_card(card: Card) -> Tuple[str, GeneralCylindricalPinMesh]:
-        name, lists, comments = PinMesh._read_card(card, "gcyl")
+        # A cyl pin mesh is a gcyl one centred in a square of side <pitch>
+        mesh_type             = "cyl" if PinMesh._read_header(card)[1].lower() == "cyl" else "gcyl"
+        name, lists, comments = PinMesh._read_card(card, mesh_type)
         r, bounds, zvals      = ([to_float(*value) for value in values] for values in lists[:3])
         ndivr, ndiva, ndivz   = ([to_int(*value) for value in values] for values in lists[3:])
+        if mesh_type == "cyl":
+            assert len(bounds) == 1, f"line {card.number}: pitch = {bounds}, expected one value"
+            bounds = [-bounds[0] / 2., bounds[0] / 2.] * 2
         assert len(bounds) == 4, f"line {card.number}: bounds = {bounds}, expected xMin xMax yMin yMax"
         try:
             pinmesh = GeneralCylindricalPinMesh(r, *bounds, zvals, ndivr, ndiva, ndivz, comments)
@@ -1338,6 +1343,8 @@ class GeneralCylindricalPinMesh(PinMesh):
 def pinmesh_from_card(card: Card) -> Tuple[str, PinMesh]:
     """ Function for reading a pin mesh from a pinmesh card of an MPACT input deck, with the class its type names
 
+    A cyl pin mesh is read as a GeneralCylindricalPinMesh centred in a square of side <pitch>.
+
     Parameters
     ----------
     card : Card
@@ -1349,7 +1356,7 @@ def pinmesh_from_card(card: Card) -> Tuple[str, PinMesh]:
         The pin mesh name, as written, and the pin mesh
     """
 
-    pinmesh_classes = {"rec": RectangularPinMesh, "gcyl": GeneralCylindricalPinMesh}
+    pinmesh_classes = {"rec": RectangularPinMesh, "gcyl": GeneralCylindricalPinMesh, "cyl": GeneralCylindricalPinMesh}
     # pylint: disable-next=protected-access
     mesh_type = PinMesh._read_header(card)[1]
     if mesh_type.lower() not in pinmesh_classes:

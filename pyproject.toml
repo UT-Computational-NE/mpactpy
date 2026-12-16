@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mpactpy"
-version = "0.0.1"
+dynamic = ["version"]
 authors = [
   { name="Cole Gentry", email="cole.gentry@austin.utexas.edu" },
 ]
@@ -34,6 +34,9 @@ test = [
     "pytest",
     "pylint",
 ]
+
+[tool.setuptools.dynamic]
+version = {attr = "mpactpy.version.__version__"}
 
 [project.urls]
 Homepage = "https://github.com/UT-Computational-NE/MPACTPy"
