@@ -1,5 +1,4 @@
 import pytest
-from copy import deepcopy
 from math import isclose
 from datetime import date
 from pathlib import Path
@@ -165,9 +164,6 @@ OPTION
 """
     assert output == expected_output
     assert Model.read_from_string(output).write_to_string(caseid="test", indent=2) == output
-    read = Model.read_from_string(output)
-    assert read.replace(core=read.core.with_shared_materials()).write_to_string(report=True)[1] == \
-           Model.Report([], [], [("pin", "1"), ("module", "1"), ("lattice", "1"), ("assembly", "1"), ("core", None)])
     header = f"  ! Modified by MPACTPy {__version__} on {date.today().isoformat()}\n"
     assert model.write_to_string(caseid="test", indent=2, header=True) == header + expected_output
     with pytest.raises(AssertionError):
@@ -436,6 +432,15 @@ OPTION
     assert model.trailing == {"CASEID": ["after caseid"], "MATERIAL": ["after materials"], "GEOM": ["after geom"]}
     assert model.write_to_string(caseid="other").startswith('  !deck header\nCASEID other "A small deck" !case\n')
 
+    header = f"  ! Modified by MPACTPy {__version__} on {date.today().isoformat()}\n"
+    old    = "  ! Modified by MPACTPy 0.0.1 on 2020-01-01\n"
+    hand   = "  ! Modified by MPACTPy 0.0.1 on 2020-01-01 by hand\n"
+    assert model.write(tmp_path / "small.inp", "other", 4, header=True) is None
+    assert (tmp_path / "small.inp").read_text() == model.write_to_string("other", 4, header=True)
+    assert model.write_to_string(header=True) == header + output
+    assert Model.read_from_string(old + hand + output).write_to_string() == old + hand + output
+    assert Model.read_from_string(old + hand + output).write_to_string(header=True) == header + hand + output
+
     for text, error, match in [(deck.replace("TRANS", "EDIT"),                     NotImplementedError, "^line 42: the EDIT block is not supported"),
                                (deck.replace("  crd_bank", "  lumped_mats 1\n  crd_bank"), NotImplementedError, "^line 34: the lumped_mats input is not supported"),
                                (deck + "geom\n",                                   AssertionError, "^line 44: geom block is already defined"),
@@ -459,7 +464,6 @@ OPTION
     assert model.options       == KeyValueBlock("OPTION")
 
     top    = "! Modified by MPACTPy 0.0.1 on 2020-01-01\n"
-    header = f"  ! Modified by MPACTPy {__version__} on {date.today().isoformat()}\n"
     before, after = deck.split("geom !geometry\n")
     for text in [top + before[before.index("Material"):] + "geom !geometry\n" + after + 'caseid small "A small deck"\n',
                  top + "geom !geometry\n" + after + before,
@@ -475,7 +479,13 @@ OPTION
 
     path   = Path(__file__).parents[1] / "data" / "pwr_06k_m.inp"
     model  = Model.read(path)
-    report = model.write(tmp_path / "pwr.inp", report=True)
+    model.write(tmp_path / "pwr.inp")
+    assert model.comments == {"CASEID":  Comments([" Appendix C1 of ORNL CASL-U-2016-1164-000 "
+                                                   "(https://info.ornl.gov/sites/publications/files/Pub68984.pdf),",
+                                                   " with base_bench1_geom.inp inlined at its file input"]),
+                              "mod_dim": Comments(["Loads pin modular ray tracing and all pin types",
+                                                   "Module 1 - common pin geometry", "Ray tracing module dimensions"])}
+    assert model.trailing == {}
     output = (tmp_path / "pwr.inp").read_text()
     expected_output = \
 """  ! Appendix C1 of ORNL CASL-U-2016-1164-000 (https://info.ornl.gov/sites/publications/files/Pub68984.pdf),
@@ -539,75 +549,4 @@ OPTION
 
 """
     assert output == expected_output
-    assert report == Model.Report()
     assert Model.read(tmp_path / "pwr.inp").write_to_string() == output
-
-def test_model_write_report(deck, tmp_path):
-    with pytest.warns(UserWarning):
-        model = Model.read_from_string(deck)
-    output, report = model.write_to_string(report=True)
-    assert report == Model.Report([(("mat", "4"), "oxygen"), (("pinmesh", "Mesh2"), "copy")], [],
-                                  [("mat", "4"), ("pinmesh", "Mesh2"), ("pin", "Fuel2"), ("pin", "unused")])
-    assert Model.read_from_string(output).write_to_string(report=True)[1] == Model.Report()
-    with pytest.warns(UserWarning):
-        assert Model.read_from_string(deck.replace("geom !geometry", "geom !oxygen")).write_to_string(report=True)[1] == \
-               Model.Report([(("mat", "4"), "oxygen"), (("pinmesh", "Mesh2"), "copy")], [],
-                            [("mat", "4"), ("pinmesh", "Mesh2"), ("pin", "Fuel2"), ("pin", "unused")])
-
-    with pytest.warns(UserWarning):
-        shared = Model.read_from_string(deck.replace("!deck header", "!hot").replace("8016 0.001 !oxygen", "8016 0.001 !"))
-    shared.core.materials[0].temperature = 600.0
-    shared = shared.replace(comments=shared.comments | {"CASEID": Comments(inline="case"), "MATERIAL": Comments(inline="hot")})
-    assert shared.write_to_string(report=True)[1].dropped_comments == \
-           [(("MATERIAL", None), "materials"), (("mat", "1"), "hot"), (("mat", "4"), ""), (("pinmesh", "Mesh2"), "copy")]
-
-    model = Model.read_from_string(output)
-    assert model.write_to_string(report=True) == (output, Model.Report())
-    assert model.write(tmp_path / "small.inp") is None
-    assert (tmp_path / "small.inp").read_text() == output
-
-    header = f"  ! Modified by MPACTPy {__version__} on {date.today().isoformat()}\n"
-    old    = "  ! Modified by MPACTPy 0.0.1 on 2020-01-01\n"
-    hand   = "  ! Modified by MPACTPy 0.0.1 on 2020-01-01 by hand\n"
-    assert model.write(tmp_path / "small.inp", "other", 4, report=True, header=True) == Model.Report()
-    assert (tmp_path / "small.inp").read_text() == model.write_to_string("other", 4, header=True)
-    assert model.write_to_string(header=True) == header + output
-    assert Model.read_from_string(old + hand + output).write_to_string() == old + hand + output
-    assert Model.read_from_string(old + hand + output).write_to_string(header=True) == header + hand + output
-    assert Model.read_from_string(old + output).write_to_string(report=True, header=True)[1] == \
-           Model.Report([(("CASEID", None), old[3:-1])], [], [])
-
-    assert model.replace().write_to_string(report=True) == (output, Model.Report())
-    assert model.replace(states=deepcopy(model.states)).write_to_string(report=True)[1] == \
-           Model.Report([], [], [("STATE", "1"), ("STATE", "2")])
-    rebuilt = model.replace(core=model.core.with_shared_materials(), caseid="other")
-    assert rebuilt.caseid == "other"
-    assert rebuilt.write_to_string(report=True)[1] == \
-           Model.Report([(("pin", "1"), "fuel pin"), (("crd_bank", None), "bank")], [],
-                        [("pin", "1"), ("module", "1"), ("lattice", "1"), ("assembly", "1"),
-                         ("core", None), ("crd_bank", None), ("crd_specs", None)])
-    assert model.replace(trailing={}).write_to_string(report=True)[1] == \
-           Model.Report([(("CASEID", None), "after caseid"), (("MATERIAL", None), "after materials"),
-                         (("GEOM", None), "after geom")], [], [])
-    with pytest.raises(TypeError):
-        model.replace(name="other")
-
-    model.core.materials[0].temperature = 600.0
-    model.core.materials[0].comments.pop("U235")
-    model.states[0].set("power", "50.0")
-    removed = model.states.pop(1)
-    removed.set("power", "25.0")
-    model.trans.set("enable", "F")
-    model.xsec_settings.set("xslib", "ORNL other.fmt")
-    model.core.crd_bank_comments.clear()
-    model.comments["CASEID"] = Comments(["hot"], "case")
-    model.comments.pop("mod_dim")
-    model.trailing.clear()
-    expected = Model.Report([(("CASEID", None), "deck header"), (("CASEID", None), "after caseid"),
-                             (("MATERIAL", None), "after materials"), (("mat", "1"), "hot"), (("STATE", "1"), "rated"),
-                             (("STATE", "2"), "second"), (("TRANS", None), "transient"),
-                             (("GEOM", None), "after geom"), (("mod_dim", None), "dimensions"),
-                             (("mod_dim", None), "dx dy dz"), (("crd_bank", None), "bank"), (("XSEC", None), "library")],
-                            [("mat", "1"), ("STATE", "1"), ("TRANS", None), ("XSEC", None)], [("STATE", "2")])
-    assert model.write_to_string(report=True)[1] == expected
-    assert model.write_to_string(report=True)[1] == expected

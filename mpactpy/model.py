@@ -1,7 +1,5 @@
 from __future__ import annotations
-from typing import List, Dict, Any, Optional, Union, Tuple, Callable, Set, Iterable
-from dataclasses import dataclass, field
-from collections import Counter
+from typing import List, Dict, Any, Optional, Union, Tuple, Callable, Set
 from datetime import date
 import re
 import warnings
@@ -25,10 +23,6 @@ Settings = Union[KeyValueBlock, Dict[str, str]]
 # The lines of a deck that hold comments of the model itself, and the blocks whose trailing comments it keeps
 COMMENT_LINES  = ("CASEID", "MATERIAL", "GEOM", "mod_dim")
 TRAILING_LINES = ("CASEID", "MATERIAL", "GEOM")
-
-# An element of a deck that was read: its card keyword or block name, and its ID in the deck
-# (the STATE block's number, from 1; None for other blocks, mod_dim, core, crd_bank and crd_specs)
-ElementID = Tuple[str, Optional[str]]
 
 # The comment the writer can add at the top of a deck, without the leading '!'
 HEADER_PATTERN = r" Modified by MPACTPy \S+ on \d{4}-\d{2}-\d{2}"
@@ -91,25 +85,6 @@ class Model():
         The comment-only lines after the last line of the CASEID, MATERIAL and GEOM blocks
     """
 
-    @dataclass(frozen=True)
-    class Report():
-        """ A dataclass for what a written deck lost or changed of the deck the model was read from
-
-        Attributes
-        ----------
-        dropped_comments : List[Tuple[ElementID, str]]
-            The comments of the read deck of which the written deck holds fewer copies, with the element
-            each belonged to
-        changed : List[ElementID]
-            The written elements whose contents changed since the deck was read
-        removed : List[ElementID]
-            The elements of the read deck that are not written
-        """
-
-        dropped_comments: List[Tuple[ElementID, str]] = field(default_factory=list)
-        changed:          List[ElementID]             = field(default_factory=list)
-        removed:          List[ElementID]             = field(default_factory=list)
-
     @property
     def states(self) -> List[KeyValueBlock]:
         return self._states
@@ -167,7 +142,6 @@ class Model():
         self._description   = description
         self._comments      = dict(comments) if comments else {}
         self._trailing      = {name: list(lines) for name, lines in trailing.items()} if trailing else {}
-        self._read: List[Tuple[ElementID, Any, Optional[str], Optional[int], List[str]]] = []
 
     def __eq__(self, other: Any) -> bool:
         if self is other:
@@ -191,8 +165,7 @@ class Model():
                     self.caseid,
                     self.description))
 
-    def write_to_string(self, caseid: Optional[str] = None, indent: int = 2,
-                        report: bool = False, header: bool = False) -> Union[str, Tuple[str, Report]]:
+    def write_to_string(self, caseid: Optional[str] = None, indent: int = 2, header: bool = False) -> str:
         """ Writes an MPACT input file of the model
 
         Parameters
@@ -201,16 +174,14 @@ class Model():
             The CASEID of this input (default: the model's caseid)
         indent : int
             The length of line indentations
-        report : bool
-            Whether to also return what the written deck lost or changed of the deck the model was read from
         header : bool
             Whether to start the deck with a '! Modified by MPACTPy <version> on <date>' comment,
             which replaces any such comment the model was read with
 
         Returns
         -------
-        Union[str, Tuple[str, Report]]
-            The MPACT input file as a string, and the report if requested
+        str
+            The MPACT input file as a string
         """
 
         caseid = self.caseid if caseid is None else caseid
@@ -292,74 +263,7 @@ class Model():
 
         string += self.options.write_to_string(prefix) + "\n"
 
-        return (string, self._report(string)) if report else string
-
-    def _report(self, string: str) -> Report:
-        core    = self.core
-        written = {id(element) for element in [*core.materials, *core.pinmeshes, *core.pins, *core.modules, *core.lattices,
-                                               *core.assemblies, core, core.crd_specs, *self.states, self.xsec_settings,
-                                               self.options, self.trans]}
-        texts   = Counter(comment for line in string.splitlines() for _, bang, comment in [line.partition("!")] if bang)
-
-        # The written copies of a text go first to the read elements that still hold it, then in deck order
-        pending = []
-        for key, element, attribute, _, read_texts in self._read:
-            held = Counter(self._current_texts(element, attribute) if element is None or id(element) in written else [])
-            for text in read_texts:
-                if held[text] > 0 and texts[text] > 0:
-                    held[text]  -= 1
-                    texts[text] -= 1
-                else:
-                    pending.append((key, text))
-        dropped = []
-        for key, text in pending:
-            if texts[text] > 0:
-                texts[text] -= 1
-            else:
-                dropped.append((key, text))
-        changed = [key for key, element, _, read_hash, _ in self._read
-                   if element is not None and id(element) in written and hash(element) != read_hash]
-        removed = [key for key, element, _, _, _ in self._read if element is not None and id(element) not in written]
-        return Model.Report(dropped, changed, removed)
-
-    def replace(self, **changes: Any) -> Model:
-        """ Method for creating a model with some of this model's inputs replaced, which keeps the record
-        of the deck this model was read from.  The inputs not replaced are shared with this model.
-
-        Parameters
-        ----------
-        changes : Any
-            The inputs to replace, by constructor parameter name
-
-        Returns
-        -------
-        Model
-            The new model
-        """
-
-        inputs = {"core": self.core, "states": self.states, "xsec_settings": self.xsec_settings, "options": self.options,
-                  "trans": self.trans, "caseid": self.caseid, "description": self.description,
-                  "comments": self.comments, "trailing": self.trailing}
-        model = Model(**(inputs | changes))
-        # pylint: disable-next=protected-access
-        model._read = self._read
-        return model
-
-    def _current_texts(self, element: Any, attribute: Optional[str]) -> List[str]:
-        if element is None:
-            return Model._texts([self.comments.get(attribute, Comments())]) + self.trailing.get(attribute, [])
-        return Model._comment_texts(element, attribute)
-
-    @staticmethod
-    def _comment_texts(element: Any, attribute: Optional[str]) -> List[str]:
-        if attribute is None:
-            return [entry.value if entry.keyword is None else entry.comment for entry in element.entries
-                    if entry.keyword is None or entry.comment is not None]
-        return Model._texts(getattr(element, attribute).values())
-
-    @staticmethod
-    def _texts(lines: Iterable[Comments]) -> List[str]:
-        return [text for line in lines for text in line.leading + ([] if line.inline is None else [line.inline])]
+        return string
 
     @staticmethod
     def _as_block(settings: Settings, name: str, sort_keys: bool = False) -> KeyValueBlock:
@@ -369,8 +273,7 @@ class Model():
         items = sorted(settings.items()) if sort_keys else settings.items()
         return KeyValueBlock.from_dict(name, dict(items))
 
-    def write(self, path: str, caseid: Optional[str] = None, indent: int = 2,
-              report: bool = False, header: bool = False) -> Optional[Report]:
+    def write(self, path: str, caseid: Optional[str] = None, indent: int = 2, header: bool = False) -> None:
         """ Writes an MPACT input file of the model to a file
 
         Parameters
@@ -381,22 +284,12 @@ class Model():
             The CASEID of this input (default: the model's caseid)
         indent : int
             The length of line indentations
-        report : bool
-            Whether to return what the written deck lost or changed of the deck the model was read from
         header : bool
             Whether to start the deck with a '! Modified by MPACTPy <version> on <date>' comment
-
-        Returns
-        -------
-        Optional[Report]
-            The report, if requested
         """
 
-        output         = self.write_to_string(caseid, indent, report, header)
-        string, result = output if report else (output, None)
         with open(path, "w", encoding="utf-8") as file:
-            file.write(string)
-        return result
+            file.write(self.write_to_string(caseid, indent, header))
 
     @staticmethod
     def read(path: str) -> Model:
@@ -452,13 +345,13 @@ class Model():
         header         = first.comments.leading
         first.comments = Comments([], first.comments.inline)
 
-        definitions: Dict[ElementID, Tuple[Any, int]] = {}
+        definitions: Dict[Tuple[str, str], Any] = {}
         materials = {}
         for card in blocks["MATERIAL"].cards:
             mpact_id, material = Material.from_card(card)
             assert mpact_id not in materials, f"line {card.number}: mat {mpact_id} is already defined"
             materials[mpact_id] = material
-            definitions[("mat", str(mpact_id))] = (material, card.number)
+            definitions[("mat", str(mpact_id))] = material
 
         cards: Dict[str, List[Card]] = {}
         for card in blocks["GEOM"].cards:
@@ -478,7 +371,7 @@ class Model():
                 name, element = from_card(card)
                 assert name.upper() not in elements, f"line {card.number}: {keyword} {name} is already defined"
                 elements[name.upper()]       = element
-                definitions[(keyword, name)] = (element, card.number)
+                definitions[(keyword, name)] = element
             return elements
 
         pinmeshes  = read_cards("pinmesh",  pinmesh_from_card)
@@ -491,7 +384,7 @@ class Model():
                                     cards["crd_bank"][0] if "crd_bank" in cards else None, crd_specs)
 
         placed = Model._placed(core)
-        unused = [f"{keyword} {name}" for (keyword, name), (element, _) in definitions.items() if id(element) not in placed]
+        unused = [f"{keyword} {name}" for (keyword, name), element in definitions.items() if id(element) not in placed]
         if unused:
             warnings.warn(f"Unused definitions are dropped: {', '.join(unused)}")
 
@@ -504,33 +397,11 @@ class Model():
         comments = {name: line for name, line in lines.items() if line != Comments()}
         trailing = {name: blocks[name].trailing for name in TRAILING_LINES if blocks[name].trailing}
 
-        model = Model(core, [KeyValueBlock.from_block(block) for block in states],
-                      KeyValueBlock.from_block(blocks["XSEC"])   if "XSEC"   in blocks else {},
-                      KeyValueBlock.from_block(blocks["OPTION"]) if "OPTION" in blocks else {},
-                      KeyValueBlock.from_block(blocks["TRANS"])  if "TRANS"  in blocks else None,
-                      caseid, description, comments, trailing)
-
-        # The record of each element (None for a line of the model itself) and its comments, in deck order
-        records  = [(number, key, element, "comments") for key, (element, number) in definitions.items()]
-        records += [(cards["core"][0].number, ("core", None), core, "comments")]
-        if core.crd_bank is not None:
-            records.append((cards["crd_bank"][0].number, ("crd_bank", None), core, "crd_bank_comments"))
-        if crd_specs is not None:
-            records.append((cards["crd_specs"][0].number, ("crd_specs", None), crd_specs, "comments"))
-        records += [(block.line.number, ("STATE", str(i)), state, None)
-                    for i, (block, state) in enumerate(zip(states, model.states), start=1)]
-        records += [(blocks[name].line.number, (name, None), block, None)
-                    for name, block in [("XSEC", model.xsec_settings), ("OPTION", model.options), ("TRANS", model.trans)]
-                    if name in blocks]
-        records += [(number, (name, None), None, name) for name, number in [("CASEID", 0),
-                                                                           ("MATERIAL", blocks["MATERIAL"].line.number),
-                                                                           ("GEOM", blocks["GEOM"].line.number),
-                                                                           ("mod_dim", cards["mod_dim"][0].number)]]
-        # pylint: disable-next=protected-access
-        model._read = [(key, element, attribute, None if element is None else hash(element),
-                        model._current_texts(element, attribute))  # pylint: disable=protected-access
-                       for _, key, element, attribute in sorted(records, key=lambda record: record[0])]
-        return model
+        return Model(core, [KeyValueBlock.from_block(block) for block in states],
+                     KeyValueBlock.from_block(blocks["XSEC"])   if "XSEC"   in blocks else {},
+                     KeyValueBlock.from_block(blocks["OPTION"]) if "OPTION" in blocks else {},
+                     KeyValueBlock.from_block(blocks["TRANS"])  if "TRANS"  in blocks else None,
+                     caseid, description, comments, trailing)
 
     @staticmethod
     def _placed(core: Core) -> Set[int]:
