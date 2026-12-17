@@ -809,7 +809,7 @@ class Core():  # pylint: disable=too-many-public-methods
         assert self.nz == 1, f"nz = {self.nz}, Core must be strictly 2D"
 
         return Core([[assembly.with_height(height) if assembly else None
-                      for assembly in row] for row in self.assembly_map],
+                      for assembly in row] for row in self.assembly_map], self.symmetry_opt, self.quarter_sym_opt,
                     crd_bank=self.crd_bank, crd_specs=self.crd_specs)
 
 
@@ -894,7 +894,7 @@ class Core():  # pylint: disable=too-many-public-methods
             crd_specs = replace(crd_specs,
                                 control_materials = [shared(material) for material in crd_specs.control_materials],
                                 swap_material     = shared(crd_specs.swap_material))
-        return Core(new_assembly_map, crd_bank=self.crd_bank, crd_specs=crd_specs) \
+        return Core(new_assembly_map, self.symmetry_opt, self.quarter_sym_opt, crd_bank=self.crd_bank, crd_specs=crd_specs) \
                    .with_shared_materials(share, keep=self.materials)
 
     @staticmethod
