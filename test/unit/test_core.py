@@ -174,6 +174,7 @@ def test_core_equality(core, equal_core, unequal_core, assembly, material, equal
                                ([material],       material,       38.1, 100, "top"   ),
                                ([material],       material,       38.1, 960, "bottom")]]:
         assert core != other and hash(core) != hash(other)
+    assert Core.CrdSpecs([material], material, 38.10004999, 960) != Core.CrdSpecs([material], material, 38.10005001, 960)
 
 def test_core_hash(core, equal_core, unequal_core):
     assert hash(core) == hash(equal_core)

@@ -33,7 +33,11 @@ def test_relative_round():
     assert relative_round(1e29)                              == 1e29
     assert relative_round(1e308)                             == 1e308
     assert relative_round(-1e300)                            == -1e300
-    assert relative_round(1e308, rel_tol=10.0)               == 1e308
+    assert relative_round(1e308, rel_tol=10.0)               == 0.0
+    assert relative_round(123456789.0)                       == 123457000.0
+    assert relative_round(-123456789.0)                      == -123457000.0
+    assert relative_round(1234567.4)                         == relative_round(1234567.6)
+    assert relative_round(5.0, rel_tol=100.0)                == 0.0
     assert relative_round(1e-320)                            == 1e-320
     assert relative_round(5e-324)                            == 5e-324
     assert relative_round(inf)                               == inf

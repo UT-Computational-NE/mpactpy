@@ -178,6 +178,7 @@ class Material():
     def temperature(self, temperature: float) -> None:
         assert temperature > 0., f"temperature = {temperature}"
         self._temperature = temperature
+        self._cached_key  = None
         self._cached_hash = None
         self._comments    = drop_inline(self._comments)
 
@@ -233,6 +234,7 @@ class Material():
                  comments:                    Dict[Optional[str], Comments] = None,
     ):
 
+        self._cached_key  = None
         self._cached_hash = None
 
         assert (number_densities is None) != (percents is None), \
@@ -283,22 +285,21 @@ class Material():
     def __eq__(self, other: Any) -> bool:
         if self is other:
             return True
-        return (isinstance(other, Material)                                           and
-                self._mpact_specs == other._mpact_specs                               and
-                isclose(self.temperature, other.temperature, rel_tol=TOL)             and
-                self.number_densities.keys() == other.number_densities.keys()         and
-                all(isclose(self.number_densities[iso], other.number_densities[iso], rel_tol=TOL)
-                    for iso in self.number_densities.keys())
-                )
+        return isinstance(other, Material) and self._key() == other._key()
 
     def __hash__(self) -> int:
         if self._cached_hash is None:
+            self._cached_hash = hash(self._key())
+        return self._cached_hash
+
+    def _key(self) -> tuple:
+        if self._cached_key is None:
             number_densities = sorted((iso, relative_round(numd, TOL))
                                       for iso, numd in self.number_densities.items())
-            self._cached_hash = hash((self._mpact_specs,
-                                     relative_round(self.temperature, TOL),
-                                     tuple(number_densities)))
-        return self._cached_hash
+            self._cached_key = (self._mpact_specs,
+                                relative_round(self.temperature, TOL),
+                                tuple(number_densities))
+        return self._cached_key
 
     def __getstate__(self) -> Dict[str, Any]:
         # String hashes differ between processes, so a cached hash must not be pickled

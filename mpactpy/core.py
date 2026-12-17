@@ -173,18 +173,16 @@ class Core():  # pylint: disable=too-many-public-methods
         def __eq__(self, other: Any) -> bool:
             if self is other:
                 return True
-            return (isinstance(other, Core.CrdSpecs)                                    and
-                    list(map(id, self.materials)) == list(map(id, other.materials))     and
-                    isclose(self.travel_distance, other.travel_distance, rel_tol=TOL)   and
-                    self.max_steps == other.max_steps                                   and
-                    self.withdraw  == other.withdraw
-                   )
+            return isinstance(other, Core.CrdSpecs) and self._key() == other._key()
 
         def __hash__(self) -> int:
-            return hash((tuple(map(id, self.materials)),
-                         relative_round(self.travel_distance, TOL),
-                         self.max_steps,
-                         self.withdraw))
+            return hash(self._key())
+
+        def _key(self) -> tuple:
+            return (tuple(map(id, self.materials)),
+                    relative_round(self.travel_distance, TOL),
+                    self.max_steps,
+                    self.withdraw)
 
         def write_to_string(self, prefix: str, material_mpact_ids: Dict[int, int]) -> str:
             """ Method for writing the control rod specifications to a string

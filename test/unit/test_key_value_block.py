@@ -51,6 +51,7 @@ def test_key_value_block_equality(key_value_block, equal_key_value_block, unequa
     assert state({"power": "100.0"}) == state({"power": "1.0D2"})
     assert state({"power": "100.0"}) == state({"power": "100.0001"})
     assert state({"power": "100.0"}) != state({"power": "100.1"})
+    assert state({"power": "200.0004999"}) != state({"power": "200.0005001"})
     assert state({"deplete": "DAYS 3*1.0"}) == state({"deplete": "DAYS 1.0 1.0 1.0"})
     assert state({"deplete": "DAYS 3*1.0"}) != state({"deplete": "DAYS 1.0 1.0"})
     assert state({"power": "-.5 12*1"}) == state({"power": "-0.5" + " 1" * 12})
