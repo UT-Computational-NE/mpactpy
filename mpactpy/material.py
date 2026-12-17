@@ -760,15 +760,9 @@ class Material():
 
         composition       = self.number_densities if self.percents is None else self.percents
         mpact_composition = {}
-        for iso, amount in composition.items():
-            if iso in self.replace_isotopes:
-                replacement_iso = self.replace_isotopes[iso]
-                if replacement_iso in mpact_composition:
-                    mpact_composition[replacement_iso] += amount
-                else:
-                    mpact_composition[replacement_iso] = amount
-            else:
-                mpact_composition[iso] = amount
+        for iso, amount in sorted(composition.items()):
+            mpact_iso                    = self.replace_isotopes.get(iso, iso)
+            mpact_composition[mpact_iso] = mpact_composition.get(mpact_iso, 0) + amount
 
         # Round off the noise of converting back from K, so a temperature is written as it was given
         offset, scale = MPACT_TEMPERATURE_UNITS[self._temperature_unit]

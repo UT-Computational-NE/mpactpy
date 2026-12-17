@@ -178,6 +178,14 @@ def test_material_write_to_string(material):
     with pytest.raises(AssertionError):
         Material(300.0, {"H1": 1e-3, "As75": 1e-9}, comments={"As75": Comments()}).write_to_string()
     assert Material(300.0, {"H1": 1e-3, "As75": 1e-9}).write_to_string() == Material(300.0, {"H1": 1e-3}).write_to_string()
+    specs = Material.MPACTSpecs(replace_isotopes={"U234": "U235"})
+    for composition in [{"U234": 1e-5, "U235": 1e-3}, {"U235": 1e-3, "U234": 1e-5}]:
+        assert Material(293.15, composition, specs).write_to_string() == \
+               "mat 1 0 0.39420262139168266 g/cc 293.15 K \\\n92235 0.00101\n"
+    specs = Material.MPACTSpecs(replace_isotopes={"U234": "U235", "U236": "U235"})
+    for percents in [{"U234": 0.3, "U235": 0.2, "U236": 0.1, "U238": 99}, {"U236": 0.1, "U235": 0.2, "U234": 0.3, "U238": 99}]:
+        assert Material(293.15, percents=percents, percent_unit="wt%", density=10.0, mpact_specs=specs).write_to_string() == \
+               "mat 1 0 10.0 g/cc 293.15 K (wt%) \\\n92235 0.6\n92238 99\n"
     with pytest.raises(AssertionError):
         Comments(["line\nbreak"])
     with pytest.raises(AssertionError):
