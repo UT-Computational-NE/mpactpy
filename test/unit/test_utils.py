@@ -27,17 +27,17 @@ def test_relative_round():
     assert relative_round(close_values[0]) == relative_round(close_values[1])
     assert relative_round(close_values[0]) == 0.0005
 
-    assert relative_round(9.999999)                       == 10.0
-    assert relative_round(4e-6, rel_tol=100.0)            == 0.0
-    assert relative_round(3.33333333333333, rel_tol=3e-5) == 3.33333
-    assert relative_round(1e29)                           == 1e29
-    assert relative_round(1e308)                          == 1e308
-    assert relative_round(-1e300)                         == -1e300
-    assert relative_round(1e308, rel_tol=10.0)            == 1e308
-    assert relative_round(1e-320)                         == 1e-320
-    assert relative_round(5e-324)                         == 5e-324
-    assert relative_round(inf)                            == inf
-    assert relative_round(-inf)                           == -inf
+    assert relative_round(9.999999)                          == 10.0
+    assert relative_round(4e-6, rel_tol=100.0)               == 0.0
+    assert relative_round(999999999999999.75, rel_tol=1e-15) == 999999999999999.75
+    assert relative_round(1e29)                              == 1e29
+    assert relative_round(1e308)                             == 1e308
+    assert relative_round(-1e300)                            == -1e300
+    assert relative_round(1e308, rel_tol=10.0)               == 1e308
+    assert relative_round(1e-320)                            == 1e-320
+    assert relative_round(5e-324)                            == 5e-324
+    assert relative_round(inf)                               == inf
+    assert relative_round(-inf)                              == -inf
     assert isnan(relative_round(nan))
 
     with pytest.raises(AssertionError):
