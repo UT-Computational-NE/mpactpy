@@ -179,7 +179,7 @@ def test_core_hash(core, equal_core, unequal_core):
     assert hash(core) == hash(equal_core)
     assert hash(core) != hash(unequal_core)
 
-def test_core_write_to_string(core, assembly, material, unequal_material):
+def test_core_write_to_string(core, assembly, unequal_assembly, material, unequal_material):
     output = core.write_to_string(prefix="  ",
                                   assembly_mpact_ids={assembly: 3})
     expected_output = "  core\n" + \
@@ -187,6 +187,7 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
                       "    3 3 3\n" + \
                       "    - 3 -\n"
     assert output == expected_output
+    assert core.write_to_string() == "core\n  - 1 -\n  1 1 1\n  - 1 -\n"
 
     # Tests trimming of empty Rows and Columns
     core = Core([[None, None,     None,     None,     None],
@@ -204,6 +205,13 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
     assert output == expected_output
     assert core.nx == 5
     assert core.ny == 5
+
+    mixed_core = Core([[None, None,     None,             None,     None],
+                       [None, None,     unequal_assembly, None,     None],
+                       [None, assembly, assembly,         assembly, None],
+                       [None, None,     assembly,         None,     None],
+                       [None, None,     None,             None,     None]])
+    assert mixed_core.write_to_string() == "core\n  - 1 -\n  2 2 2\n  - 2 -\n"
 
     comments       = {None: Comments(["CORE SYMMETRY"], "TRIGA"),
                       3:    Comments(["bottom"]),
