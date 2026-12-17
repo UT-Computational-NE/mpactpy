@@ -193,6 +193,7 @@ def relative_round(value: float, rel_tol: float = ROUNDING_RELATIVE_TOLERANCE) -
     ------
     - Dynamically adjusts the number of decimal places based on the relative tolerance
       and the magnitude of the value.
+    - Non-finite values (inf, nan) are returned unchanged.
     - The rounding ensures consistency with comparisons using math.isclose with the same rel_tol.
     """
     assert rel_tol > 0.
@@ -204,7 +205,7 @@ def relative_round(value: float, rel_tol: float = ROUNDING_RELATIVE_TOLERANCE) -
         return value
 
     abs_tol       = rel_tol * abs(value)
-    log_abs_tol   = math.log10(abs_tol) if abs_tol > 0 else math.log10(rel_tol) + math.log10(abs(value))
+    log_abs_tol   = math.log10(abs_tol) if 0 < abs_tol < math.inf else math.log10(rel_tol) + math.log10(abs(value))
     decimals      = max(0, int(math.ceil(-log_abs_tol)))
     quantization  = Decimal(f'1e-{decimals}')
     exact_value   = Decimal(value)
