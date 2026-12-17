@@ -96,8 +96,9 @@ def test_material_equality(material, equal_material, unequal_material):
     assert material != unequal_material
     plain = Material(material.temperature, dict(material.number_densities), Material.MPACTSpecs(is_fluid=True))
     assert material != plain
-    assert Material(300.00049, {"C": 2e-3}) != Material(300.00051, {"C": 2e-3})
-    assert Material(300.0, {"C": 2.000004999e-3}) != Material(300.0, {"C": 2.000005001e-3})
+    for lhs, rhs in [(Material(300.00049, {"C": 2e-3}),         Material(300.00051, {"C": 2e-3})),
+                     (Material(300.0,     {"C": 2.000004999e-3}), Material(300.0,     {"C": 2.000005001e-3}))]:
+        assert lhs != rhs and hash(lhs) != hash(rhs)
 
 def test_material_hash(material, equal_material, unequal_material):
     assert hash(material) == hash(equal_material)

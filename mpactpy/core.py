@@ -157,6 +157,7 @@ class Core():  # pylint: disable=too-many-public-methods
         max_steps:         int
         withdraw:          Optional[Core.CrdSpecs.Withdraw] = None
         comments:          Dict[Optional[int], Comments]    = field(default_factory=dict)
+        _rounded_travel:   float                            = field(init=False, repr=False, compare=False)
 
         def __post_init__(self):
             object.__setattr__(self, "comments", dict(self.comments))
@@ -165,6 +166,7 @@ class Core():  # pylint: disable=too-many-public-methods
             assert self.travel_distance > 0.,         f"travel_distance = {self.travel_distance}, expected > 0"
             assert self.max_steps > 0,                f"max_steps = {self.max_steps}, expected > 0"
             assert self.withdraw in withdraw_options, f"withdraw = {self.withdraw}, expected one of {withdraw_options}"
+            object.__setattr__(self, "_rounded_travel", relative_round(self.travel_distance, TOL))
 
         @property
         def materials(self) -> List[Material]:
@@ -180,7 +182,7 @@ class Core():  # pylint: disable=too-many-public-methods
 
         def _key(self) -> tuple:
             return (tuple(map(id, self.materials)),
-                    relative_round(self.travel_distance, TOL),
+                    self._rounded_travel,
                     self.max_steps,
                     self.withdraw)
 

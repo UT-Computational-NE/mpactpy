@@ -251,8 +251,8 @@ def num_to_str(num:          Union[float, int],
                rel_tol:      Optional[float] = ROUNDING_RELATIVE_TOLERANCE) -> str:
     """Convert a numerical value to a canonical MPACT input string.
 
-    Floating point values are rounded before writing so values that are equal
-    within the writer tolerance produce identical text in MPACT cards.
+    Floating point values are rounded with `relative_round()` before writing, so
+    values that round alike produce identical text in MPACT cards.
 
     Parameters
     ----------
