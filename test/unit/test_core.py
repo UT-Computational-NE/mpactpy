@@ -424,8 +424,10 @@ def test_core_axial_mesh_unionization(material):
     assert core.comments == {None: Comments(inline="TRIGA")}
 
 def test_core_with_height(core, core_2D, material):
-    new_core = core_2D.with_height(3.0)
+    new_core = Core(core_2D.assembly_map, "90", "CENT").with_height(3.0)
     assert isclose(new_core.height, 3.0)
+    assert new_core.symmetry_opt    == "90"
+    assert new_core.quarter_sym_opt == "CENT"
 
     crd_specs = Core.CrdSpecs([material], material, 38.1, 960, "top")
     rodded    = Core(core_2D.assembly_map, crd_bank=[[None, "A", None], ["A", None, "A"], [None, "A", None]],
@@ -448,8 +450,9 @@ def test_module_overlay(openmc_core, template_core, template_assembly, template_
     assembly_mask: Assembly.OverlayMask = {template_lattice : lattice_mask}
     include_only: Core.OverlayMask      = {template_assembly : assembly_mask}
 
-    core          = template_core.overlay(geometry, offset, include_only, overlay_policy, overlay_material_cache)
-    expected_core = overlay_core
+    core          = Core(template_core.assembly_map, "90", "CENT").overlay(geometry, offset, include_only, overlay_policy,
+                                                                       overlay_material_cache)
+    expected_core = Core(overlay_core.assembly_map, "90", "CENT")
     assert core == expected_core
 
     old_fuel, old_moderator = overlay_material_cache.values()
