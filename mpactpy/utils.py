@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import List, Union, TypeVar, Callable, Any, Literal, Optional, Sequence, Collection, Dict, TYPE_CHECKING
 from collections.abc import Hashable
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Context, Decimal, ROUND_HALF_UP
 from itertools import groupby
 import math
 from contextlib import contextmanager
@@ -200,10 +200,16 @@ def relative_round(value: float, rel_tol: float = ROUNDING_RELATIVE_TOLERANCE) -
     if value == 0:
         return 0.0
 
+    if not math.isfinite(value):
+        return value
+
     abs_tol       = rel_tol * abs(value)
-    decimals      = max(0, int(math.ceil(-math.log10(abs_tol))))
+    log_abs_tol   = math.log10(abs_tol) if abs_tol > 0 else math.log10(rel_tol) + math.log10(abs(value))
+    decimals      = max(0, int(math.ceil(-log_abs_tol)))
     quantization  = Decimal(f'1e-{decimals}')
-    rounded_value = Decimal(value).quantize(quantization, rounding=ROUND_HALF_UP)
+    exact_value   = Decimal(value)
+    precision     = max(exact_value.adjusted(), 0) + decimals + 2
+    rounded_value = exact_value.quantize(quantization, rounding=ROUND_HALF_UP, context=Context(prec=precision))
     return float(rounded_value)
 
 
