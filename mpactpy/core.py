@@ -462,14 +462,14 @@ class Core():  # pylint: disable=too-many-public-methods
 
     def write_to_string(self,
                         prefix: str = "",
-                        assembly_mpact_ids = Dict[Assembly, int]) -> str:
+                        assembly_mpact_ids: Dict[Assembly, int] = None) -> str:
         """ Method for writing a to a string
 
         Parameter
         ---------
         prefix : str
             A prefix with which to start each line of the written output string
-        assembly_mpact_ids : Dict[Lattice, int]
+        assembly_mpact_ids : Dict[Assembly, int]
             A collection of Assemblies and their corresponding MPACT IDs
 
         Returns

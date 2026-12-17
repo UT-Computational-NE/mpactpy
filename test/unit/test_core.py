@@ -187,6 +187,7 @@ def test_core_write_to_string(core, assembly, material, unequal_material):
                       "    3 3 3\n" + \
                       "    - 3 -\n"
     assert output == expected_output
+    assert core.write_to_string() == "core\n  - 1 -\n  1 1 1\n  - 1 -\n"
 
     # Tests trimming of empty Rows and Columns
     core = Core([[None, None,     None,     None,     None],
