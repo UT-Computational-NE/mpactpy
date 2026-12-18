@@ -1,10 +1,12 @@
 import pytest
+from copy import deepcopy
 from math import isclose
 from numpy.testing import assert_allclose
 
 import openmc
 
-from mpactpy import PinMesh, Pin, Module, build_rec_pin
+from mpactpy.deck import split_deck
+from mpactpy import PinMesh, Pin, Module, build_rec_pin, Comments
 from test.unit.test_material import material, equal_material, unequal_material
 from test.unit.test_pinmesh import general_cylindrical_pinmesh as pinmesh,\
                                    equal_general_cylindrical_pinmesh as equal_pinmesh,\
@@ -70,6 +72,20 @@ def test_module_initialization(module, pin):
     assert_allclose([module.pitch[i] for i in ['X','Y','Z']], [4., 4., 3.])
     assert all([p == pin for row in module.pin_map for p in row])
 
+    pin_map = [[pin, deepcopy(pin)]]
+    separate = Module(1, pin_map)
+    assert len(separate.materials) == 2
+    shared_materials = {}
+    for shared in [separate.with_shared_materials(), separate.with_shared_materials(share=shared_materials)]:
+        assert len(shared.materials) == 1
+        assert shared.materials[0] is separate.materials[0]
+        assert all(material is shared.materials[0] for pin in shared.pins for material in pin.materials)
+    assert len(separate.materials) == 2
+    assert len(shared_materials) == 1
+    assert separate.with_shared_materials(shared_materials, exclude=[deepcopy(separate.materials[0])]) == separate
+    assert separate.with_shared_materials(share=shared_materials, keep=[separate.materials[-1]]) == separate
+    assert len(separate.with_shared_materials(keep=[deepcopy(separate.materials[0])]).materials) == 1
+
 def test_module_equality(module, equal_module, unequal_module):
     assert module == equal_module
     assert module != unequal_module
@@ -86,6 +102,72 @@ def test_module_write_to_string(module, pin):
                       "    5 5\n" + \
                       "    5 5\n"
     assert output == expected_output
+
+    comments         = {None: Comments(["MODULE  ID  NX NY NZ"], "P00 water"),
+                        1:    Comments(["row 2"], "S"),
+                        0:    Comments(["row 1"])}
+    commented_module = Module(1, module.pin_map, comments)
+    output = commented_module.write_to_string(prefix="  ",
+                                              pin_mpact_ids={pin: 5},
+                                              module_mpact_ids={module: 3})
+    expected_output = ("  !MODULE  ID  NX NY NZ\n"
+                       "  !row 1\n"
+                       "  !row 2\n"
+                       "  module 3 2 2 1 !P00 water\n"
+                       "    5 5\n"
+                       "    5 5 !S\n")
+    assert output == expected_output
+    assert commented_module.write_to_string("  ", {pin: 5}, {module: 3}) == expected_output
+
+    commented_module.comments[2] = Comments()
+    assert 2 not in comments
+    with pytest.raises(AssertionError):
+        commented_module.write_to_string()
+
+def test_module_from_card(pin, pin_2D, equal_material):
+    other = Pin(pin.pinmesh, [equal_material for _ in pin.materials])
+    pins  = {"5": pin, "7": other, "2D": pin_2D, "S": pin.get_axial_slice(0.0, 1.0)}
+    def read(text):
+        return Module.from_card(split_deck("GEOM\n" + text)[0].cards[0], pins)
+
+    comments = {None: Comments(["MODULE  ID  NX NY NZ"], "P00 water"), 1: Comments(["row 2"], "S")}
+    module   = Module(3, [[other, pin], [pin, pin]], comments)
+    name, read_module = read(module.write_to_string("  ", {pin: 5, other: 7}, {module: 30}))
+    assert name == "30"
+    assert read_module == module
+    assert read_module.comments == {None: Comments(["MODULE  ID  NX NY NZ", "row 2"], "P00 water"), 1: Comments([], "S")}
+    assert read_module.pin_map[0][0] is other and read_module.pin_map[1][1] is pin
+
+    name, read_module = read("  !above\n  MODULE 0000 2 2 1 !P00 water\n    7 5 !top\n    2*5\n")
+    assert name == "0000"
+    assert read_module == Module(1, [[other, pin], [pin, pin]])
+    assert read_module.comments == {None: Comments(["above"], "P00 water"), 0: Comments([], "top")}
+    assert read("  module 1 1 1 1\n    5\n")[1].comments == {}
+    assert read("  module 1 1 1 1\n    2d\n")[1] == Module(1, [[pin_2D]])
+    assert read("  module 1 3*1\n    5\n") == ("1", Module(1, [[pin]]))
+
+    for text, match in [("  module 1 2 1 1\n    5 05\n",         "^line 3: module 1: pin 05 is not defined"),
+                        ("  module 1 2 1 1\n    5 5\n    5 5\n", "^line 2: module 1: 2 rows, expected 1"),
+                        ("  module 1 2 1 1\n    5 5 5\n",        "^line 3: module 1: 3 pins, expected 2"),
+                        ("  module 1 1 2 1\n    5\n!c\n    5\n", "^line 5: module 1: expected row 2 on line 4, with no comment-only or blank line above it"),
+                        ("  module 1 1 1 1\n\n    5\n",          "^line 4: module 1: expected row 1 on line 3, with no comment-only or blank line above it"),
+                        ("  module 1 0 1 1\n    5\n",            "^line 2: nx ny nz = \\[0, 1, 1\\], expected positive"),
+                        ("  module 1 1 0 1\n",                   "^line 2: nx ny nz = \\[1, 0, 1\\], expected positive"),
+                        ("  module 1 1 1 0\n    5\n",            "^line 2: nx ny nz = \\[1, 1, 0\\], expected positive"),
+                        ("  module 1 1 1\n    5\n",              "^line 2: inputs = \\['1', '1', '1'\\], expected <module_name>"),
+                        ("  module 1 1 1 1 NE 5\n",              "^line 2: inputs = \\[.*'NE', '5'\\], expected <module_name>"),
+                        ("  module 1 1 1 1 x\n    5\n",          "^line 2: inputs = \\[.*'x'\\], expected <module_name>"),
+                        ("  module 1 1 1 1 0100\n",              "^line 2: inputs = \\[.*'0100'\\], expected <module_name>"),
+                        ("  module 1 1 1 x\n    5\n",            "^line 2: token = x"),
+                        ("  module 1 1 2 1\n    5\n    2D\n",    "^line 2: module 1: pin X pitches = \\[\\[2.0\\], \\[3.0\\]\\], expected equal within each column$"),
+                        ("  module 1 2 1 1\n    5 2D\n",         "^line 2: module 1: pin Y pitches = \\[\\[2.0, 3.0\\]\\], expected equal within each row$"),
+                        ("  module 1 2 1 1\n    5 S\n",          "^line 2: module 1: pin Z pitches = \\[3.0, 1.0\\], expected all equal$"),
+                        ("  pin 1 1 / 1\n",                      "^line 2: expected module, found pin")]:
+        with pytest.raises(AssertionError, match=match):
+            read(text)
+    for modsym in ["FULL", "ne", "NW", "Se", "sw"]:
+        with pytest.raises(NotImplementedError, match=f"^line 2: the <modsym> input {modsym} is not supported"):
+            read(f"  module 1 1 1 1 {modsym}\n    5\n")
 
 def test_module_non_square(material):
     def rec_pin(dx, dy):
@@ -124,7 +206,8 @@ def test_module_with_height(module_2D, pin):
     with pytest.raises(AssertionError, match=f"nz = {module.nz}, Module must be strictly 2D"):
         new_module = module.with_height(3.0)
 
-def test_module_overlay(openmc_module, template_module, template_pin, template_material, overlay_material_cache, overlay_module):
+def test_module_overlay(openmc_module, template_module, template_pin, template_material, overlay_material_cache, overlay_module,
+                        material, equal_material):
     geometry                         = openmc_module
     offset                           = (-3.0, -3.0, 0.0)
     overlay_policy                   = PinMesh.OverlayPolicy(method="centroid")
@@ -134,6 +217,11 @@ def test_module_overlay(openmc_module, template_module, template_pin, template_m
     module          = template_module.overlay(geometry, offset, include_only, overlay_policy, overlay_material_cache)
     expected_module = overlay_module
     assert module == expected_module
+
+    pins   = [Pin(template_pin.pinmesh, [m] * 9 + template_pin.materials[9:]) for m in [material, equal_material]]
+    module = Module(1, [pins, pins]).overlay(geometry, offset, {pin: pin_mask for pin in pins},
+                                             PinMesh.OverlayPolicy(method="centroid", num_procs=2), overlay_material_cache)
+    assert {id(material), id(equal_material)} <= {id(m) for m in module.materials}
 
 def test_module_overlay_shares_materials(openmc_module, template_module, overlay_material_cache):
     overlay_policy = PinMesh.OverlayPolicy(method="centroid", num_procs=2)

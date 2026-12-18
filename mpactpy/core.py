@@ -1,7 +1,8 @@
 from __future__ import annotations
-from typing import List, Any, Literal, Dict, Tuple, Optional, TypedDict
+from typing import List, Any, Literal, Dict, Tuple, Optional, TypedDict, Collection, Callable, get_args
 from math import isclose
 from itertools import accumulate
+from dataclasses import dataclass, field, replace
 
 import openmc
 
@@ -11,10 +12,14 @@ from mpactpy.pin import Pin
 from mpactpy.module import Module
 from mpactpy.lattice import Lattice
 from mpactpy.assembly import Assembly
-from mpactpy.utils import list_to_str, is_rectangular, unique, process_parallel_work
+from mpactpy.comments import Comments, write_line, assert_keys_written, join_comments, lift_leading
+from mpactpy.deck import Card
+from mpactpy.utils import list_to_str, num_to_str, relative_round, unique_instances, is_rectangular, unique, \
+                          process_parallel_work, build_material_sharing_map, expand_repeats, to_float, to_int, \
+                          ROUNDING_RELATIVE_TOLERANCE as TOL
 
 
-class Core():
+class Core():  # pylint: disable=too-many-public-methods
     """ Core of an MPACT model
 
     Parameters
@@ -32,6 +37,19 @@ class Core():
         produces a mesh element with an axial height less than the minimum thickness,
         an error will be thrown.  This is meant as a failsafe for applications in which
         a minimum axial thickness is required.
+    comments : Dict[Optional[int], Comments]
+        The comments of each line of the `core` card
+        (key: None for the `core` line, else the `assembly_map` row index).
+        A row's leading comments are written above the `core` line.
+    crd_bank : Optional[List[List[Optional[str]]]]
+        2-D map of the control bank labels, the same shape as assembly_map
+        (None where there is no control rod, and wherever there is no assembly)
+    crd_specs : Optional[CrdSpecs]
+        The control rod specifications
+    crd_bank_comments : Dict[Optional[int], Comments]
+        The comments of each line of the `crd_bank` card
+        (key: None for the `crd_bank` line, else the `crd_bank` row index).
+        A row's leading comments are written above the `crd_bank` line.
 
     Attributes
     ----------
@@ -71,6 +89,21 @@ class Core():
         The unique pin meshes of this core
     materials : List[Material]
         The unqiue materials of this core
+    comments : Dict[Optional[int], Comments]
+        The comments of each line of the `core` card
+        (key: None for the `core` line, else the `assembly_map` row index).
+        Rows that are all empty at the edges of the map are not written and take no comments.
+        A row's leading comments are written above the `core` line.
+    crd_bank : Optional[List[List[Optional[str]]]]
+        2-D map of the control bank labels
+        (None where there is no control rod, and wherever there is no assembly)
+    crd_specs : Optional[CrdSpecs]
+        The control rod specifications
+    crd_bank_comments : Dict[Optional[int], Comments]
+        The comments of each line of the `crd_bank` card
+        (key: None for the `crd_bank` line, else the `crd_bank` row index).
+        Rows that are all empty in assembly_map at the edges of the map are not written and take no comments.
+        A row's leading comments are written above the `crd_bank` line.
     """
 
     SymmetryOption = Literal["360", "90", ""]
@@ -87,6 +120,139 @@ class Core():
         """
         row:    List[float]
         column: List[float]
+
+    @dataclass(frozen=True, eq=False)
+    class CrdSpecs():
+        """ A dataclass for the control rod specifications
+
+        Materials are compared by instance, because each instance is written as its own material.
+        Comments are not compared.
+
+        Attributes
+        ----------
+        control_materials : List[Material]
+            The control materials
+        swap_material : Material
+            The material that replaces the control materials when a control rod is withdrawn
+        travel_distance : float
+            The total travel distance of the control rods (cm)
+        max_steps : int
+            The number of steps at the fully withdrawn position
+        withdraw : Optional[Withdraw]
+            Whether the control rods are withdrawn from the top or the bottom of the model
+        comments : Dict[Optional[int], Comments]
+            The comments of the `crd_specs` line (key: None)
+
+        References
+        ----------
+        [1] "MPACT Native Input User's Manual", Version 4.4
+            Section 4.3.11 pg 21
+        """
+
+        Withdraw = Literal["top", "bottom"]
+
+        control_materials: List[Material]
+        swap_material:     Material
+        travel_distance:   float
+        max_steps:         int
+        withdraw:          Optional[Core.CrdSpecs.Withdraw] = None
+        comments:          Dict[Optional[int], Comments]    = field(default_factory=dict)
+
+        def __post_init__(self):
+            object.__setattr__(self, "comments", dict(self.comments))
+            withdraw_options = get_args(Core.CrdSpecs.Withdraw) + (None,)
+            assert len(self.control_materials) > 0,   "len(control_materials) = 0, expected > 0"
+            assert self.travel_distance > 0.,         f"travel_distance = {self.travel_distance}, expected > 0"
+            assert self.max_steps > 0,                f"max_steps = {self.max_steps}, expected > 0"
+            assert self.withdraw in withdraw_options, f"withdraw = {self.withdraw}, expected one of {withdraw_options}"
+
+        @property
+        def materials(self) -> List[Material]:
+            return self.control_materials + [self.swap_material]
+
+        def __eq__(self, other: Any) -> bool:
+            if self is other:
+                return True
+            return isinstance(other, Core.CrdSpecs) and self._key() == other._key()
+
+        def __hash__(self) -> int:
+            return hash(self._key())
+
+        def _key(self) -> tuple:
+            return (tuple(map(id, self.materials)),
+                    relative_round(self.travel_distance, TOL),
+                    self.max_steps,
+                    self.withdraw)
+
+        def write_to_string(self, prefix: str, material_mpact_ids: Dict[int, int]) -> str:
+            """ Method for writing the control rod specifications to a string
+
+            Parameters
+            ----------
+            prefix : str
+                A prefix with which to start the written output string
+            material_mpact_ids : Dict[int, int]
+                The MPACT IDs of the Materials, keyed by the id() of each Material
+
+            Returns
+            -------
+            str
+                The string that represents the control rod specifications
+            """
+
+            assert_keys_written(self.comments, ())
+            # Not compressed: MPACT's crd_specs reader reads r*n as a single n
+            materials = [material_mpact_ids[id(m)] for m in self.control_materials]
+            string    = f"crd_specs {list_to_str(materials)}" + \
+                        f" / {material_mpact_ids[id(self.swap_material)]}" + \
+                        f" / {num_to_str(self.travel_distance)} {self.max_steps}"
+            if self.withdraw is not None:
+                string += f" / {self.withdraw}"
+            return write_line(prefix, string, self.comments.get(None))
+
+        @staticmethod
+        def from_card(card: Card, materials: Dict[int, Material]) -> Core.CrdSpecs:
+            """ Method for reading the control rod specifications from a crd_specs card of an MPACT input deck
+
+            This is the inverse of write_to_string.  The card may run onto more lines.  The comments
+            of those lines become comment-only lines above the crd_specs line.
+
+            Parameters
+            ----------
+            card : Card
+                The crd_specs card, as split by split_deck
+            materials : Dict[int, Material]
+                The materials, keyed by their MPACT IDs
+
+            Returns
+            -------
+            CrdSpecs
+                The control rod specifications
+            """
+
+            number = card.number
+            lists  = [values.split() for values in " ".join(card.tokens[1:]).split("/")]
+            assert card.keyword.lower() == "crd_specs", f"line {number}: expected crd_specs, found {card.keyword}"
+            assert len(lists) in (3, 4), f"line {number}: found {len(lists)} lists, expected 3 or 4"
+            assert len(lists[1]) == 1, f"line {number}: swap material = {lists[1]}, expected one material ID"
+            assert len(lists[2]) == 2, f"line {number}: found {lists[2]}, expected <travel_distance> <max_steps>"
+            withdraw = None
+            if len(lists) == 4 and len(lists[3]) == 1:
+                withdraw = {"T": "top", "B": "bottom"}.get(lists[3][0][0].upper())
+            assert len(lists) == 3 or withdraw is not None, \
+                f"line {number}: withdraw = {lists[3]}, expected one word starting with t or b"
+
+            ids = [to_int(token, number) for token in lists[0] + lists[1]]
+            for mpact_id in ids:
+                assert mpact_id in materials, f"line {number}: material {mpact_id} is not defined"
+            travel_distance = to_float(lists[2][0], number)
+            max_steps       = to_int(lists[2][1], number)
+            comments        = join_comments([line.comments for line in card.lines])
+            try:
+                return Core.CrdSpecs([materials[mpact_id] for mpact_id in ids[:-1]], materials[ids[-1]],
+                                     travel_distance, max_steps, withdraw, comments)
+            except AssertionError as error:
+                raise AssertionError(f"line {number}: {error}") from error
 
     @property
     def symmetry_opt(self) -> SymmetryOption:
@@ -152,30 +318,64 @@ class Core():
     def materials(self) -> List[Material]:
         return self._materials
 
+    @property
+    def comments(self) -> Dict[Optional[int], Comments]:
+        return self._comments
+
+    @property
+    def crd_bank(self) -> Optional[List[List[Optional[str]]]]:
+        return self._crd_bank
+
+    @property
+    def crd_specs(self) -> Optional[CrdSpecs]:
+        return self._crd_specs
+
+    @property
+    def crd_bank_comments(self) -> Dict[Optional[int], Comments]:
+        return self._crd_bank_comments
+
 
     def __init__(self,
                  assembly_map: List[List[Assembly]],
                  symmetry_opt: SymmetryOption = "",
                  quarter_sym_opt: QuarterSymmetryOption = "",
-                 min_thickness: float = 0.):
+                 min_thickness: float = 0.,
+                 comments: Dict[Optional[int], Comments] = None,
+                 crd_bank: Optional[List[List[Optional[str]]]] = None,
+                 crd_specs: Optional[CrdSpecs] = None,
+                 crd_bank_comments: Dict[Optional[int], Comments] = None):
 
         self._cached_hash = None
 
-        assert is_rectangular(assembly_map)
+        assert is_rectangular(assembly_map), f"assembly_map row lengths = {[len(row) for row in assembly_map]}, expected equal"
 
-        self._symmetry_opt    = symmetry_opt
-        self._quarter_sym_opt = quarter_sym_opt
-        self._assembly_map    = assembly_map
+        self._symmetry_opt      = symmetry_opt
+        self._quarter_sym_opt   = quarter_sym_opt
+        self._assembly_map      = assembly_map
+        self._comments          = dict(comments) if comments else {}
+        self._crd_bank          = crd_bank
+        self._crd_specs         = crd_specs
+        self._crd_bank_comments = dict(crd_bank_comments) if crd_bank_comments else {}
+
+        assert crd_bank is None or (len(crd_bank) == self.ny and all(len(row) == self.nx for row in crd_bank)), \
+            f"crd_bank shape = {[len(row) for row in crd_bank]}, expected the assembly_map shape"
+        assert crd_bank is None or all(label is None or assembly is not None
+                                       for labels, assemblies in zip(crd_bank, assembly_map)
+                                       for label, assembly in zip(labels, assemblies)), \
+            f"crd_bank = {crd_bank}, expected None wherever assembly_map has no assembly"
 
         self._assemblies = unique(assembly for row in self.assembly_map for assembly in row if assembly)
 
-        assert len(self.assemblies) > 0
+        assert len(self.assemblies) > 0, "assembly_map has no assemblies"
 
-        assert all(isclose(assembly.mod_dim['X'], self.mod_dim['X']) for assembly in self.assemblies)
-        assert all(isclose(assembly.mod_dim['Y'], self.mod_dim['Y']) for assembly in self.assemblies)
-        assert self._assembly_map_is_radially_internally_continuous()
+        assert all(isclose(assembly.mod_dim['X'], self.mod_dim['X']) for assembly in self.assemblies) and \
+               all(isclose(assembly.mod_dim['Y'], self.mod_dim['Y']) for assembly in self.assemblies), \
+            "assembly mod_dim X or Y differ, expected equal"
+        assert self._assembly_map_is_radially_internally_continuous(), \
+            "assembly_map has an empty position inside its boundary or unequal pitches along a row or column"
 
-        assert all(isclose(assembly.height, self.assemblies[0].height) for assembly in self.assemblies if assembly)
+        assert all(isclose(assembly.height, self.assemblies[0].height) for assembly in self.assemblies if assembly), \
+            "assembly heights differ, expected equal"
         if not self._assemblies_have_same_axial_meshing():
             self._unionize_axial_mesh(min_thickness)
 
@@ -191,7 +391,48 @@ class Core():
         self._modules    = unique(module for lattice in self.lattices for row in lattice.module_map for module in row)
         self._pins       = unique(pin for module in self.modules for row in module.pin_map for pin in row)
         self._pinmeshes  = unique(pin.pinmesh for pin in self.pins)
-        self._materials  = unique(material for pin in self.pins for material in pin.materials)
+        self._materials  = unique_instances([material for pin in self.pins for material in pin.materials] +
+                                            (crd_specs.materials if crd_specs else []))
+
+    def with_shared_materials(self, share: Optional[Dict[Material, Material]] = None,
+                              exclude: Optional[Collection[Material]] = None,
+                              keep: Optional[Collection[Material]] = None) -> Core:
+        """Return a rebuilt core sharing materials with equal values and MPACT specifications.
+
+        Parameters
+        ----------
+        share : Optional[Dict[Material, Material]]
+            The instance kept for each equivalent material. Missing materials are added.
+            If omitted, a new mapping is used for this operation.
+        exclude : Optional[Collection[Material]]
+            Materials equal to any entry retain their existing instances, even if
+            an equivalent material is already in share. Defaults to no exclusions.
+        keep : Optional[Collection[Material]]
+            Material objects matched by identity that retain their existing instances.
+            Equal but different objects are still eligible for sharing unless excluded.
+            Use a list to retain multiple equal instances. Defaults to keeping none.
+
+        Returns
+        -------
+        Core
+            A rebuilt core preserving symmetry and empty assembly positions.
+            The supplied core and its child components are not modified.
+        """
+        replacements = build_material_sharing_map(self.materials, share, exclude, keep)
+        return self._with_materials(replacements)
+
+    def _with_materials(self, replacements: Dict[int, Material]) -> Core:
+        """Rebuild this core's assemblies and control rods using the resolved material-instance mapping."""
+        crd_specs = self.crd_specs
+        if crd_specs:
+            crd_specs = replace(crd_specs,
+                                control_materials = [replacements[id(material)] for material in crd_specs.control_materials],
+                                swap_material     = replacements[id(crd_specs.swap_material)])
+        # Child rebuilding methods are internal to this hierarchy traversal.
+        # pylint: disable-next=protected-access
+        return Core([[assembly._with_materials(replacements) if assembly else None for assembly in row]
+                     for row in self.assembly_map], self.symmetry_opt, self.quarter_sym_opt,
+                    crd_bank=self.crd_bank, crd_specs=crd_specs)
 
     def __eq__(self, other: Any) -> bool:
         if self is other:
@@ -199,26 +440,34 @@ class Core():
         return (isinstance(other, Core)                       and
                 self.symmetry_opt    == other.symmetry_opt    and
                 self.quarter_sym_opt == other.quarter_sym_opt and
-                self.assembly_map    == other.assembly_map
+                self.assembly_map    == other.assembly_map    and
+                self.crd_bank        == other.crd_bank        and
+                self.crd_specs       == other.crd_specs
                )
 
     def __hash__(self) -> int:
         if self._cached_hash is None:
             self._cached_hash = hash((self.symmetry_opt,
                                       self.quarter_sym_opt,
-                                      tuple(tuple(row) for row in self.assembly_map)))
+                                      tuple(tuple(row) for row in self.assembly_map),
+                                      None if self.crd_bank is None else tuple(tuple(row) for row in self.crd_bank),
+                                      self.crd_specs))
         return self._cached_hash
+
+    def __getstate__(self) -> Dict[str, Any]:
+        # String hashes differ between processes, so a cached hash must not be pickled
+        return {**self.__dict__, "_cached_hash": None}
 
     def write_to_string(self,
                         prefix: str = "",
-                        assembly_mpact_ids = Dict[Assembly, int]) -> str:
+                        assembly_mpact_ids: Dict[Assembly, int] = None) -> str:
         """ Method for writing a to a string
 
         Parameter
         ---------
         prefix : str
             A prefix with which to start each line of the written output string
-        assembly_mpact_ids : Dict[Lattice, int]
+        assembly_mpact_ids : Dict[Assembly, int]
             A collection of Assemblies and their corresponding MPACT IDs
 
         Returns
@@ -227,66 +476,176 @@ class Core():
             The string that represents the
         """
 
-        assembly_map = self._trim_empty_boundary(self.assembly_map)
+        assembly_map, first_row = self._trim_empty_boundary(self.assembly_map)
+        written_rows            = range(first_row, first_row + len(assembly_map))
+        assert_keys_written(self.comments,          written_rows)
+        assert_keys_written(self.crd_bank_comments, written_rows)
+        assert self.crd_bank is not None or not self.crd_bank_comments, \
+            f"crd_bank_comments = {self.crd_bank_comments}, expected none without a crd_bank"
 
         if assembly_mpact_ids is None:
             assemblies = unique(assembly for row in assembly_map for assembly in row if assembly)
             assembly_mpact_ids = {assembly: i+1 for i, assembly in enumerate(assemblies)}
 
-        id_length = max(len(str(assembly_mpact_ids[assembly])) if assembly is not None else 0
-                        for row in assembly_map for assembly in row)
+        def write_map(core_map: List[List[Any]], to_str: Callable[[Any], str],
+                      comments: Dict[Optional[int], Comments]) -> str:
+            core_map, _ = self._trim_empty_boundary(core_map)
+            rows        = [["-" if value is None else to_str(value) for value in values] for values in core_map]
+            length      = max(len(entry) for row in rows for entry in row)
+            return "".join(write_line(prefix + "  ", list_to_str(row, length).rstrip(), comments.get(i))
+                           for i, row in enumerate(rows, start=first_row))
 
-        string = prefix + "core"
+        string = "core"
         if len(self.symmetry_opt)    > 0:
             string += f" {self.symmetry_opt}"
         if len(self.quarter_sym_opt) > 0:
             string += f" {self.quarter_sym_opt}"
-        string += "\n"
-        for row in assembly_map:
-            assemblies = [assembly_mpact_ids[assembly] if assembly is not None else "" for assembly in row]
-            string += prefix + f"  {list_to_str(assemblies, id_length).rstrip()}\n"
+        comments = lift_leading(self.comments)
+        string   = write_line(prefix, string, comments.get(None))
+        string  += write_map(self.assembly_map, lambda assembly: str(assembly_mpact_ids[assembly]), comments)
+
+        if self.crd_bank is not None:
+            bank_comments = lift_leading(self.crd_bank_comments)
+            string       += write_line(prefix, "crd_bank", bank_comments.get(None))
+            string       += write_map(self.crd_bank, str, bank_comments)
         return string
 
 
-    def _trim_empty_boundary(self,
-                             assembly_map: List[List[Optional[Assembly]]]
-    ) -> List[List[Optional[Assembly]]]:
-        """Trim all-empty boundary rows and columns from an assembly map.
+    @staticmethod
+    def from_card(card: Card, mod_dim: Card, assemblies: Dict[str, Assembly],
+                  crd_bank: Optional[Card] = None, crd_specs: Optional[CrdSpecs] = None) -> Core:
+        """ Method for reading a core from a core card of an MPACT input deck, the inverse of write_to_string
+
+        The map is read as MPACT reads it: blanks are ignored, '-' is an empty position, and a row
+        shorter than the longest is centred (left-aligned with 90 symmetry).
 
         Parameters
         ----------
-        assembly_map : list of list of Assembly or None
-            Rectangular assembly map to trim. Entries with ``None`` represent
-            empty core-map positions.
+        card : Card
+            The core card, as split by split_deck
+        mod_dim : Card
+            The mod_dim card, which must match the core's ray-tracing module dimensions
+        assemblies : Dict[str, Assembly]
+            The assemblies, keyed by name in upper case, since MPACT input is not case sensitive
+        crd_bank : Optional[Card]
+            The crd_bank card
+        crd_specs : Optional[CrdSpecs]
+            The control rod specifications, as read by CrdSpecs.from_card
 
         Returns
         -------
-        list of list of Assembly or None
-            Rectangular assembly map with leading and trailing all-empty rows
-            and columns removed.
+        Core
+            The core
         """
 
-        trimmed_map = [list(row) for row in assembly_map]
+        number  = card.number
+        options = card.lines[0].tokens[1:]
+        assert card.keyword.lower() == "core", f"line {number}: expected core, found {card.keyword}"
+        assert len(options) <= 2                                and \
+               options[:1] in ([], ["360"], ["90"])              and \
+               (len(options) < 2 or options[1].upper() in ("EDGE", "CENT")), \
+            f"line {number}: options = {options}, expected [360|90] [EDGE|CENT]"
+        assert len(card.lines) > 1, f"line {number}: expected an assembly map"
+        symmetry_opt, quarter_sym_opt = (options + ["", ""])[:2]
 
-        while trimmed_map and all(assembly is None for assembly in trimmed_map[0]):
-            trimmed_map = trimmed_map[1:]
+        width = max(len(expand_repeats(line.tokens, line.number)) for line in card.lines[1:])
+        names = Core._read_map(card, width, symmetry_opt)
+        for line, row in zip(card.lines[1:], names):
+            for name in row:
+                assert name is None or name.upper() in assemblies, f"line {line.number}: assembly {name} is not defined"
 
-        while trimmed_map and all(assembly is None for assembly in trimmed_map[-1]):
-            trimmed_map = trimmed_map[:-1]
+        labels = None if crd_bank is None else Core._read_crd_bank(crd_bank, names, symmetry_opt)
 
-        if not trimmed_map:
+        rows = [i for i, row in enumerate(names) if any(name is not None for name in row)]
+        cols = [j for j in range(width) if any(row[j] is not None for row in names)]
+        assert rows, f"line {number}: expected an assembly"
+        def trim(core_map: List[List[Optional[str]]]) -> List[List[Optional[str]]]:
+            return [row[cols[0]:cols[-1]+1] for row in core_map[rows[0]:rows[-1]+1]]
+        def read_comments(map_card: Optional[Card]) -> Dict[Optional[int], Comments]:
+            if map_card is None:
+                return {}
+            for i, line in enumerate(map_card.lines[1:]):
+                assert rows[0] <= i <= rows[-1] or line.comments == Comments(), \
+                    f"line {line.number}: comment on an empty edge row, which is not written"
+            return {key: line.comments for key, line in zip([None, *range(-rows[0], len(names))], map_card.lines)
+                    if line.comments != Comments()}
+
+        comments      = read_comments(card)
+        bank_comments = read_comments(crd_bank)
+        try:
+            core = Core([[None if name is None else assemblies[name.upper()] for name in row] for row in trim(names)],
+                        symmetry_opt, quarter_sym_opt.upper(), comments=comments,
+                        crd_bank=None if labels is None else trim(labels), crd_specs=crd_specs,
+                        crd_bank_comments=bank_comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: {error}") from error
+
+        Core._check_mod_dim(mod_dim, core.mod_dim)
+        return core
+
+    @staticmethod
+    def _read_crd_bank(card: Card, names: List[List[Optional[str]]], symmetry_opt: SymmetryOption) \
+            -> List[List[Optional[str]]]:
+        number = card.number
+        assert card.keyword.lower() == "crd_bank", f"line {number}: expected crd_bank, found {card.keyword}"
+        assert symmetry_opt != "90", f"line {number}: crd_bank with a 90 core, expected 360 or no core symmetry"
+        assert card.lines[0].tokens[1:] in ([], ["360"]), \
+            f"line {number}: options = {card.lines[0].tokens[1:]}, expected [360]"
+        labels = Core._read_map(card, len(names[0]), symmetry_opt)
+        assert len(labels) == len(names), f"line {number}: rows = {len(labels)}, expected {len(names)}"
+        for line, row, assemblies in zip(card.lines[1:], labels, names):
+            assert all(label is None or name is not None for label, name in zip(row, assemblies)), \
+                f"line {line.number}: crd_bank row = {row}, expected '-' wherever there is no assembly"
+        return labels
+
+    @staticmethod
+    def _check_mod_dim(card: Card, expected: Assembly.ModDim) -> None:
+        number = card.number
+        assert card.keyword.lower() == "mod_dim", f"line {number}: expected mod_dim, found {card.keyword}"
+        dimensions = [to_float(token, number) for token in card.tokens[1:]]
+        assert len(dimensions) >= 3                                                       and \
+               isclose(dimensions[0], expected['X'])                                      and \
+               isclose(dimensions[1], expected['Y'])                                      and \
+               all(any(isclose(z, dz) for z in expected['Z']) for dz in dimensions[2:])   and \
+               all(any(isclose(z, dz) for dz in dimensions[2:]) for z in expected['Z']), \
+            f"line {number}: mod_dim = {card.tokens[1:]}, expected the core's {expected}"
+
+    @staticmethod
+    def _read_map(card: Card, width: int, symmetry_opt: SymmetryOption) -> List[List[Optional[str]]]:
+        rows = []
+        for previous, line in zip(card.lines, card.lines[1:]):
+            assert line.number == previous.number + 1, \
+                f"line {line.number}: comment-only or blank line inside the {card.keyword} map"
+            tokens = expand_repeats(line.tokens, line.number)
+            assert len(tokens) <= width, f"line {line.number}: {len(tokens)} entries, expected at most {width}"
+            start  = 0 if symmetry_opt == "90" else width//2 - len(tokens)//2
+            rows.append([None] * start + [None if token == "-" else token for token in tokens] +
+                        [None] * (width - start - len(tokens)))
+        return rows
+
+    def _trim_empty_boundary(self, core_map: List[List[Any]]) -> Tuple[List[List[Any]], int]:
+        """Trim the assembly map's all-empty boundary rows and columns from a core map.
+
+        Parameters
+        ----------
+        core_map : list of list
+            Map with the same shape as the assembly map (e.g. the assembly map or crd_bank)
+
+        Returns
+        -------
+        list of list
+            The map without the rows and columns that are all empty in the assembly map
+        int
+            The index in ``core_map`` of the first row kept
+        """
+
+        rows = [i for i, row in enumerate(self.assembly_map) if any(assembly is not None for assembly in row)]
+        cols = [j for j in range(self.nx) if any(row[j] is not None for row in self.assembly_map)]
+
+        if not rows:
             raise ValueError("MPACT core card cannot be empty.")
 
-        while trimmed_map[0] and all(row[0] is None for row in trimmed_map):
-            trimmed_map = [row[1:] for row in trimmed_map]
-
-        while trimmed_map[0] and all(row[-1] is None for row in trimmed_map):
-            trimmed_map = [row[:-1] for row in trimmed_map]
-
-        if not trimmed_map[0]:
-            raise ValueError("MPACT core card cannot be empty.")
-
-        return trimmed_map
+        return [row[cols[0]:cols[-1]+1] for row in core_map[rows[0]:rows[-1]+1]], rows[0]
 
     def _assemblies_have_same_axial_meshing(self)->bool:
         """ A helper method for checking if all assemblies have the same axial axial meshing along their lengths
@@ -427,7 +786,8 @@ class Core():
         assembly_map = [[assembly.get_axial_slice(start_pos, stop_pos) if assembly else None
                          for assembly in row] for row in self.assembly_map]
 
-        return Core(assembly_map, self.symmetry_opt, self.quarter_sym_opt)
+        return Core(assembly_map, self.symmetry_opt, self.quarter_sym_opt,
+                    crd_bank=self.crd_bank, crd_specs=self.crd_specs)
 
 
     def with_height(self, height: float) -> Core:
@@ -447,7 +807,8 @@ class Core():
         assert self.nz == 1, f"nz = {self.nz}, Core must be strictly 2D"
 
         return Core([[assembly.with_height(height) if assembly else None
-                      for assembly in row] for row in self.assembly_map])
+                      for assembly in row] for row in self.assembly_map], self.symmetry_opt, self.quarter_sym_opt,
+                    crd_bank=self.crd_bank, crd_specs=self.crd_specs)
 
 
     OverlayMask = Dict[Assembly, Optional[Assembly.OverlayMask]]
@@ -513,16 +874,26 @@ class Core():
                                                     num_core_procs,
                                                     geometry,
                                                     child_policy,
-                                                    material_cache)
+                                                    material_cache,
+                                                    instances = self.materials + list(material_cache.values()))
 
         # Reconstruct the assembly map with overlaid assemblies
         new_assembly_map = [row[:] for row in self.assembly_map]
         for (_, _, _, i, j), overlaid in zip(assembly_work, overlaid_assemblies):
             new_assembly_map[i][j] = overlaid
 
-        shared = {material: material for material in material_cache.values()}
-        return Core([[assembly.with_shared_materials(shared) if assembly else None for assembly in row]
-                     for row in new_assembly_map])
+        share     = {material: material for material in material_cache.values()}
+        crd_specs = self.crd_specs
+        if crd_specs:
+            used = {id(material) for row in new_assembly_map for assembly in row if assembly
+                                 for material in assembly.materials}
+            def shared(material: Material) -> Material:
+                return material if id(material) in used else share.setdefault(material, material)
+            crd_specs = replace(crd_specs,
+                                control_materials = [shared(material) for material in crd_specs.control_materials],
+                                swap_material     = shared(crd_specs.swap_material))
+        return Core(new_assembly_map, self.symmetry_opt, self.quarter_sym_opt, crd_bank=self.crd_bank, crd_specs=crd_specs) \
+                   .with_shared_materials(share, keep=self.materials)
 
     @staticmethod
     def _process_assembly_chunk(assembly_chunk, geometry, child_policy, material_cache):

@@ -1,12 +1,16 @@
 from __future__ import annotations
-from typing import Dict, List, Any, TypedDict, Tuple, Optional
+from decimal import Decimal
+from typing import Dict, List, Any, TypedDict, Tuple, Optional, Collection
 from math import isclose
 
 import openmc
 
 from mpactpy.pin import Pin, PinMesh
+from mpactpy.comments import Comments, write_line, assert_keys_written, lift_leading
+from mpactpy.deck import Card
 from mpactpy.material import Material
-from mpactpy.utils import list_to_str, is_rectangular, unique, process_parallel_work
+from mpactpy.utils import list_to_str, unique_instances, is_rectangular, unique, process_parallel_work, \
+                          build_material_sharing_map, expand_repeats, to_int
 
 
 class Module():
@@ -19,6 +23,10 @@ class Module():
     pin_map : List[List[Pin]]
         The 2-D array of pin.  This array is extruded
         nz times in the z-direction
+    comments : Dict[Optional[int], Comments]
+        The comments of each line of the `module` card
+        (key: None for the `module` line, else the `pin_map` row index).
+        A row's leading comments are written above the `module` line.
 
     Attributes
     ----------
@@ -39,6 +47,10 @@ class Module():
         The unique pinmeshes contained in this module
     materials : List[Material]
         The unique materials contained in this module
+    comments : Dict[Optional[int], Comments]
+        The comments of each line of the `module` card
+        (key: None for the `module` line, else the `pin_map` row index).
+        A row's leading comments are written above the `module` line.
     """
 
     class Pitch(TypedDict):
@@ -80,33 +92,42 @@ class Module():
     def materials(self) -> List[Material]:
         return self._materials
 
-    def __init__(self, nz: int, pin_map: List[List[Pin]]):
+    @property
+    def comments(self) -> Dict[Optional[int], Comments]:
+        return self._comments
+
+    def __init__(self, nz: int, pin_map: List[List[Pin]], comments: Dict[Optional[int], Comments] = None):
 
         self._cached_hash = None
 
         assert nz > 0
         assert is_rectangular(pin_map)
 
-        self._nz      = nz
-        self._pin_map = pin_map
+        self._nz       = nz
+        self._pin_map  = pin_map
+        self._comments = dict(comments) if comments else {}
 
         assert all(isclose(self.pin_map[i][j].pitch['X'], self.pin_map[0][j].pitch['X'])
-                   for i in range(self.ny) for j in range(self.nx))
+                   for i in range(self.ny) for j in range(self.nx)), \
+            f"pin X pitches = {[[pin.pitch['X'] for pin in row] for row in self.pin_map]}, expected equal within each column"
 
         assert all(isclose(self.pin_map[i][j].pitch['Y'], self.pin_map[i][0].pitch['Y'])
-                   for i in range(self.ny) for j in range(self.nx))
+                   for i in range(self.ny) for j in range(self.nx)), \
+            f"pin Y pitches = {[[pin.pitch['Y'] for pin in row] for row in self.pin_map]}, expected equal within each row"
 
         assert all(isclose(pin.pitch['Z'], self.pin_map[0][0].pitch['Z'])
-                   for row in self.pin_map for pin in row)
+                   for row in self.pin_map for pin in row), \
+            f"pin Z pitches = {[pin.pitch['Z'] for row in self.pin_map for pin in row]}, expected all equal"
 
-        x_pitch     = sum(self.pin_map[0][j].pitch['X'] for j in range(self.nx))
-        y_pitch     = sum(self.pin_map[i][0].pitch['Y'] for i in range(self.ny))
-        z_pitch     = self.pin_map[0][0].pitch['Z'] * self.nz
-        self._pitch = {'X': x_pitch, 'Y': y_pitch, 'Z': z_pitch}
+        # Sum the same decimal pitches that the pin meshes describe in the deck.
+        x_pitch = sum(Decimal(str(pin.pitch['X'])) for pin in self.pin_map[0])
+        y_pitch = sum(Decimal(str(row[0].pitch['Y'])) for row in self.pin_map)
+        z_pitch = Decimal(str(self.pin_map[0][0].pitch['Z'])) * self.nz
+        self._pitch = {'X': float(x_pitch), 'Y': float(y_pitch), 'Z': float(z_pitch)}
 
         self._pins      = unique([pin for row in self.pin_map for pin in row])
         self._pinmeshes = unique([pin.pinmesh for pin in self.pins])
-        self._materials = unique([material for pin in self.pins for material in pin.unique_materials])
+        self._materials = unique_instances([material for pin in self.pins for material in pin.unique_materials])
 
 
     def __eq__(self, other: Any) -> bool:
@@ -121,6 +142,10 @@ class Module():
         if self._cached_hash is None:
             self._cached_hash = hash((self.nz, tuple(tuple(row) for row in self.pin_map)))
         return self._cached_hash
+
+    def __getstate__(self) -> Dict[str, Any]:
+        # String hashes differ between processes, so a cached hash must not be pickled
+        return {**self.__dict__, "_cached_hash": None}
 
     def write_to_string(self,
                         prefix: str = "",
@@ -143,6 +168,8 @@ class Module():
             The string that represents the module
         """
 
+        assert_keys_written(self.comments, range(self.ny))
+
         if pin_mpact_ids is None:
             pins = unique(pin for row in self.pin_map for pin in row)
             pin_mpact_ids = {pin: i+1 for i, pin in enumerate(pins)}
@@ -151,11 +178,60 @@ class Module():
 
         id_length = max(len(str(pin_mpact_ids[pin])) for row in self.pin_map for pin in row)
 
-        string = prefix + f"module {module_id} {self.nx} {self.ny} {self.nz}\n"
-        for row in self.pin_map:
+        comments = lift_leading(self.comments)
+        string   = write_line(prefix, f"module {module_id} {self.nx} {self.ny} {self.nz}", comments.get(None))
+        for i, row in enumerate(self.pin_map):
             pins = [pin_mpact_ids[pin] for pin in row]
-            string += prefix + prefix + f"{list_to_str(pins, id_length)}\n"
+            string += write_line(prefix + prefix, list_to_str(pins, id_length), comments.get(i))
         return string
+
+    @staticmethod
+    def from_card(card: Card, pins: Dict[str, Pin]) -> Tuple[str, Module]:
+        """ Method for reading a module from a `module` card of an MPACT input deck, the inverse of write_to_string
+
+        As MPACT reads the card, the rows must be on the ny lines directly below the `module` line.
+        The comments of the `module` line are keyed by None, and those of each row by the row index.
+
+        Parameters
+        ----------
+        card : Card
+            The `module` card, as split by split_deck
+        pins : Dict[str, Pin]
+            The pins read so far, keyed by name in upper case, since MPACT input is not case sensitive
+
+        Returns
+        -------
+        Tuple[str, Module]
+            The module name, as written, and the module
+        """
+
+        number, header = card.number, expand_repeats(card.lines[0].tokens, card.number)
+        assert header[0].lower() == "module", f"line {number}: expected module, found {header[0]}"
+        if len(header) == 6 and header[5].upper() in ("FULL", "NE", "NW", "SE", "SW"):
+            raise NotImplementedError(f"line {number}: the <modsym> input {header[5]} is not supported")
+        assert len(header) == 5, f"line {number}: inputs = {header[1:]}, expected <module_name> <nx> <ny> <nz>"
+        name       = header[1]
+        nx, ny, nz = (to_int(token, number) for token in header[2:])
+        assert min(nx, ny, nz) > 0, f"line {number}: nx ny nz = {[nx, ny, nz]}, expected positive integers"
+        assert len(card.lines) - 1 == ny, f"line {number}: module {name}: {len(card.lines) - 1} rows, expected {ny}"
+
+        pin_map = []
+        for i, line in enumerate(card.lines[1:]):
+            assert line.number == number + i + 1, \
+                f"line {line.number}: module {name}: expected row {i + 1} on line {number + i + 1}, " \
+                f"with no comment-only or blank line above it"
+            names = expand_repeats(line.tokens, line.number)
+            assert len(names) == nx, f"line {line.number}: module {name}: {len(names)} pins, expected {nx}"
+            for pin in names:
+                assert pin.upper() in pins, f"line {line.number}: module {name}: pin {pin} is not defined"
+            pin_map.append([pins[pin.upper()] for pin in names])
+
+        comments = {key: line.comments for key, line in zip([None, *range(ny)], card.lines) if line.comments != Comments()}
+        try:
+            module = Module(nz, pin_map, comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: module {name}: {error}") from error
+        return name, module
 
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Module:
@@ -306,23 +382,34 @@ class Module():
                                               num_module_procs,
                                               geometry,
                                               child_policy,
-                                              material_cache)
+                                              material_cache,
+                                              instances = self.materials + list(material_cache.values()))
 
         # Reconstruct the pin map with overlaid pins
         new_pin_map = [row[:] for row in self.pin_map]
         for (_, _, _, i, j), overlaid in zip(pin_work, overlaid_pins):
             new_pin_map[i][j] = overlaid
 
-        shared = {material: material for material in material_cache.values()}
-        return Module(1, [[pin.with_shared_materials(shared) for pin in row] for row in new_pin_map])
+        share = {material: material for material in material_cache.values()}
+        return Module(1, new_pin_map).with_shared_materials(share, keep=self.materials)
 
-    def with_shared_materials(self, shared: Dict[Material, Material]) -> Module:
-        """ Method for rebuilding this Module so that materials with the same composition are one instance
+    def with_shared_materials(self, share: Optional[Dict[Material, Material]] = None,
+                              exclude: Optional[Collection[Material]] = None,
+                              keep: Optional[Collection[Material]] = None) -> Module:
+        """ Method for rebuilding this Module so that materials with equal values and MPACT specifications are one instance
 
         Parameters
         ----------
-        shared : Dict[Material, Material]
-            The instance kept for each composition.  Compositions not yet in it are added.
+        share : Optional[Dict[Material, Material]]
+            The instance kept for each equivalent material. Missing materials are added.
+            If omitted, a new mapping is used for this operation.
+        exclude : Optional[Collection[Material]]
+            Materials equal to any entry retain their existing instances, even if
+            an equivalent material is already in share. Defaults to no exclusions.
+        keep : Optional[Collection[Material]]
+            Material objects matched by identity that retain their existing instances.
+            Equal but different objects are still eligible for sharing unless excluded.
+            Use a list to retain multiple equal instances. Defaults to keeping none.
 
         Returns
         -------
@@ -330,7 +417,14 @@ class Module():
             The rebuilt Module
         """
 
-        return Module(self.nz, [[pin.with_shared_materials(shared) for pin in row] for row in self.pin_map])
+        replacements = build_material_sharing_map(self.materials, share, exclude, keep)
+        return self._with_materials(replacements)
+
+    def _with_materials(self, replacements: Dict[int, Material]) -> Module:
+        """Rebuild this module's pins using the resolved material-instance mapping."""
+        # Child rebuilding methods are internal to this hierarchy traversal.
+        # pylint: disable-next=protected-access
+        return Module(self.nz, [[pin._with_materials(replacements) for pin in row] for row in self.pin_map])
 
     @staticmethod
     def _process_pin_chunk(pin_chunk, geometry, child_policy, material_cache):

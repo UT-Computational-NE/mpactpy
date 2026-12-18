@@ -1,8 +1,9 @@
 from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Dict, List, Any, Tuple, Optional
-from math import isclose, hypot
+from math import isclose, hypot, isfinite, remainder, ulp
 from concurrent.futures import ProcessPoolExecutor
 import tempfile
 import os
@@ -13,8 +14,11 @@ import openmc
 import numpy as np
 
 from mpactpy.material import Material
-from mpactpy.utils import relative_round, allclose, list_to_str, ROUNDING_RELATIVE_TOLERANCE as TOL, \
-                          temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring
+from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written, join_comments
+from mpactpy.deck import Card
+from mpactpy.utils import relative_round, list_to_str, ROUNDING_RELATIVE_TOLERANCE as TOL, \
+                          temporary_environment, equal_thickness_regions, RadialDivisionType, subdivide_ring, \
+                          expand_repeats, to_float, to_int
 
 
 # =======================================
@@ -249,8 +253,13 @@ class PinMesh(ABC):
         dividing the grid defined by zval
     pitch : Dict[str, float]
         The pitch of the pin mesh in each axis direction (keys: 'X', 'Y', 'Z')
+    rounding_rel_tol : float
+        Relative tolerance used to round the transverse geometry.
     regions_inside_bounds = List[int]
         The list of material regions that lie within the bounds of the pinmesh
+    comments : Dict[Optional[int], Comments]
+        The comments of the `pinmesh` line (key: None).
+        Setting the axial mesh drops its inline comment and replaces this dict.
     """
     _number_of_material_regions: int
     _zvals: List[float]
@@ -258,10 +267,21 @@ class PinMesh(ABC):
     _pitch: Dict[str, float]
     _regions_inside_bounds: List[int]
     _cached_hash: Optional[int]
+    _comments: Dict[Optional[int], Comments]
+    _rounding_rel_tol: float = TOL
 
     class Subdivisions(ABC):
         """Base class for pinmesh-specific material-region subdivision specifications.
         """
+
+    def __init__(self, *, rounding_rel_tol: float = TOL):
+        if not isfinite(rounding_rel_tol) or rounding_rel_tol <= 0.0:
+            raise ValueError("rounding_rel_tol must be finite and positive")
+        self._rounding_rel_tol = rounding_rel_tol
+
+    @property
+    def rounding_rel_tol(self) -> float:
+        return self._rounding_rel_tol
 
     @property
     def number_of_material_regions(self) -> int:
@@ -283,6 +303,35 @@ class PinMesh(ABC):
     def regions_inside_bounds(self) -> List[int]:
         return self._regions_inside_bounds
 
+    @property
+    def comments(self) -> Dict[Optional[int], Comments]:
+        return self._comments
+
+    def radial_mesh_equals(self, other: PinMesh) -> bool:
+        """Compare two pin meshes in the plane perpendicular to the Z axis.
+
+        Parameters
+        ----------
+        other : PinMesh
+            The pin mesh to compare with this one.
+
+        Returns
+        -------
+        bool
+            True if the mesh type, stored transverse coordinates, and transverse
+            subdivisions match.
+        """
+        # Both meshes use the same internal PinMesh comparison hook.
+        # pylint: disable-next=protected-access
+        return isinstance(other, PinMesh) and self._cross_section_key() == other._cross_section_key()
+
+    @abstractmethod
+    def _cross_section_key(self) -> tuple:
+        """Return the mesh type and transverse geometry used for equality."""
+
+    def _geometry_key(self) -> tuple:
+        return self._cross_section_key(), tuple(self.zvals), tuple(self.ndivz)
+
     @abstractmethod
     def write_to_string(self, prefix: str = "", mpact_ids: Dict[PinMesh, int] = None) -> str:
         """ Method for writing pin mesh to a string
@@ -299,6 +348,48 @@ class PinMesh(ABC):
         str
             The string that represents the pin mesh
         """
+
+    @staticmethod
+    @abstractmethod
+    def from_card(card: Card) -> Tuple[str, PinMesh]:
+        """ Method for reading a pin mesh from a pinmesh card of an MPACT input deck, the inverse of write_to_string
+
+        The card may run onto more lines.  The comments of its continuation lines become comment-only
+        lines above the card.
+
+        Parameters
+        ----------
+        card : Card
+            The pinmesh card, as split by split_deck
+
+        Returns
+        -------
+        Tuple[str, PinMesh]
+            The pin mesh name, as written, and the pin mesh
+        """
+
+    @staticmethod
+    def _read_header(card: Card) -> Tuple[str, str]:
+        number = card.number
+        tokens = [token for line in card.lines for token in line.tokens][:3]
+        assert tokens[0].lower() == "pinmesh", f"line {number}: expected pinmesh, found {tokens[0]}"
+        assert len(tokens) == 3, f"line {number}: expected a pinmesh name and type"
+        return tokens[1], tokens[2]
+
+    @staticmethod
+    def _read_card(card: Card, mesh_type: str) -> Tuple[str, List[List[Tuple[str, int]]], Dict[Optional[int], Comments]]:
+        name, card_type = PinMesh._read_header(card)
+        assert card_type.lower() == mesh_type, f"line {card.number}: pinmesh type = {card_type}, expected {mesh_type}"
+
+        lists = [[]]
+        for line, token in [(line, token) for line in card.lines for token in line.tokens][3:]:
+            for i, value in enumerate(token.split("/")):
+                if i > 0:
+                    lists.append([])
+                lists[-1] += [(repeat, line.number) for repeat in expand_repeats(value.split(), line.number)]
+        assert len(lists) == 6, f"line {card.number}: found {len(lists)} lists, expected 6"
+
+        return name, lists, join_comments([line.comments for line in card.lines])
 
     @abstractmethod
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[PinMesh, List[int]]:
@@ -340,6 +431,10 @@ class PinMesh(ABC):
             The number of equally spaced flat source regions to use when
             dividing the grid defined by zval
         """
+        self._set_axial_mesh(zvals, ndivz)
+        self._comments = drop_inline(self.comments)
+
+    def _set_axial_mesh(self, zvals: List[float] = None, ndivz: List[int] = None) -> None:
         zvals = zvals if zvals else []
         ndivz = ndivz if ndivz else []
 
@@ -349,7 +444,7 @@ class PinMesh(ABC):
         assert (len(ndivz) == len(zvals)), f"len(ndivz) = {len(ndivz)}, len(zvals) = {len(zvals)}"
         assert all(val > 0 for val in ndivz), f"ndivz = {ndivz}"
 
-        self._zvals = zvals
+        self._zvals = list(zvals)
         self._ndivz = ndivz
 
         self._set_pitch()
@@ -357,6 +452,15 @@ class PinMesh(ABC):
         self._set_regions_inside_bounds()
         self._cached_hash = None
 
+    def _round_interfaces(self, values: List[float], axis: str) -> List[float]:
+        rounded = [relative_round(float(value), self.rounding_rel_tol) for value in values]
+        if rounded[0] <= 0.0 or any(left >= right for left, right in zip(rounded, rounded[1:])):
+            raise ValueError(f"Rounding collapses {axis} mesh interfaces at tolerance {self.rounding_rel_tol}: {values}")
+        return rounded
+
+    def __getstate__(self) -> Dict[str, Any]:
+        # String hashes differ between processes, so a cached hash must not be pickled
+        return {**self.__dict__, "_cached_hash": None}
 
     @abstractmethod
     def _set_pitch(self) -> None:
@@ -502,6 +606,11 @@ class RectangularPinMesh(PinMesh):
     ndivz : List[int]
         The number of equally spaced flat source regions to use when
         dividing the grid defined by zval
+    comments : Dict[Optional[int], Comments]
+        The comments of the `pinmesh` line (key: None)
+    rounding_rel_tol : float, optional
+        Relative tolerance for rounding the stored X and Y coordinates.
+        Defaults to ``ROUNDING_RELATIVE_TOLERANCE``.
 
     Attributes
     ----------
@@ -564,7 +673,11 @@ class RectangularPinMesh(PinMesh):
                  ndivx:    List[int],
                  ndivy:    List[int],
                  ndivz:    List[int],
+                 comments: Dict[Optional[int], Comments] = None,
+                 *,
+                 rounding_rel_tol: float = TOL,
     ):
+        super().__init__(rounding_rel_tol=rounding_rel_tol)
         assert len(xvals) > 0, f"len(xvals) = {len(xvals)}"
         assert len(yvals) > 0, f"len(yvals) = {len(yvals)}"
         assert all(val > 0. for val in xvals), f"xvals = {xvals}"
@@ -577,49 +690,51 @@ class RectangularPinMesh(PinMesh):
         assert all(val > 0 for val in ndivx), f"ndivx = {ndivx}"
         assert all(val > 0 for val in ndivy), f"ndivy = {ndivy}"
 
-        self._xvals   = xvals
-        self._yvals   = yvals
+        self._xvals   = self._round_interfaces(xvals, 'X')
+        self._yvals   = self._round_interfaces(yvals, 'Y')
         self._ndivx   = ndivx
         self._ndivy   = ndivy
 
-        self.set_axial_mesh(zvals, ndivz)
+        self._set_axial_mesh(zvals, ndivz)
+        self._comments = dict(comments) if comments else {}
 
 
     def __eq__(self, other: Any) -> bool:
         if self is other:
             return True
-        return (isinstance(other, RectangularPinMesh)           and
-                allclose(self.xvals, other.xvals, rtol=TOL)     and
-                allclose(self.yvals, other.yvals, rtol=TOL)     and
-                allclose(self.zvals, other.zvals, rtol=TOL)     and
-                allclose(self.ndivx, other.ndivx, rtol=TOL)     and
-                allclose(self.ndivy, other.ndivy, rtol=TOL)     and
-                allclose(self.ndivz, other.ndivz, rtol=TOL)
-               )
+        return isinstance(other, RectangularPinMesh) and self._geometry_key() == other._geometry_key()
 
 
     def __hash__(self) -> int:
         if self._cached_hash is None:
-            pitches = {key : relative_round(val, TOL) for key, val in self.pitch.items()}
-            self._cached_hash = hash((tuple(relative_round(val, TOL) for val in self.xvals),
-                                     tuple(relative_round(val, TOL) for val in self.yvals),
-                                     tuple(relative_round(val, TOL) for val in self.zvals),
-                                     tuple(relative_round(val, TOL) for val in self.ndivx),
-                                     tuple(relative_round(val, TOL) for val in self.ndivy),
-                                     tuple(relative_round(val, TOL) for val in self.ndivz),
-                                     tuple(sorted(pitches)),
-                                     self.number_of_material_regions))
+            self._cached_hash = hash(self._geometry_key())
         return self._cached_hash
+
+    def _cross_section_key(self) -> tuple:
+        return 'rec', tuple(self.xvals), tuple(self.yvals), tuple(self.ndivx), tuple(self.ndivy)
 
     def write_to_string(self, prefix: str = "", mpact_ids: Dict[PinMesh, int] = None) -> str:
 
-        mpact_id = 1 if mpact_ids is None else mpact_ids[self]
-        string =  prefix
-        string += f"pinmesh {mpact_id} rec {list_to_str(self._xvals)} / " \
-               +  f"{list_to_str(self._yvals)} / {list_to_str(self._zvals)} / " \
-               +  f"{list_to_str(self._ndivx)} / {list_to_str(self._ndivy)} / {list_to_str(self._ndivz)}\n"
+        assert_keys_written(self.comments, ())
 
-        return string
+        mpact_id = 1 if mpact_ids is None else mpact_ids[self]
+        string =  f"pinmesh {mpact_id} rec {list_to_str(self._xvals, rel_tol=None)} / " \
+               +  f"{list_to_str(self._yvals, rel_tol=None)} / {list_to_str(self._zvals, rel_tol=None)} / " \
+               +  f"{list_to_str(self._ndivx, compress=True)} / {list_to_str(self._ndivy, compress=True)} / " \
+               +  f"{list_to_str(self._ndivz, compress=True)}"
+
+        return write_line(prefix, string, self.comments.get(None))
+
+    @staticmethod
+    def from_card(card: Card) -> Tuple[str, RectangularPinMesh]:
+        name, lists, comments = PinMesh._read_card(card, "rec")
+        xvals, yvals, zvals   = ([to_float(*value) for value in values] for values in lists[:3])
+        ndivx, ndivy, ndivz   = ([to_int(*value) for value in values] for values in lists[3:])
+        try:
+            pinmesh = RectangularPinMesh(xvals, yvals, zvals, ndivx, ndivy, ndivz, comments)
+        except (AssertionError, ValueError) as error:
+            raise type(error)(f"line {card.number}: {error}") from error
+        return name, pinmesh
 
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[RectangularPinMesh, List[int]]:
         """Return a copy with additional Cartesian material interfaces.
@@ -676,7 +791,8 @@ class RectangularPinMesh(PinMesh):
                         for y_index in y_material_map
                         for x_index in x_material_map]
 
-        pinmesh = RectangularPinMesh(xvals, yvals, zvals, ndivx, ndivy, ndivz)
+        pinmesh = RectangularPinMesh(xvals, yvals, zvals, ndivx, ndivy, ndivz,
+                                     rounding_rel_tol=self.rounding_rel_tol)
         return pinmesh, material_map
 
     def divide_into_quadrants(self) -> List[List[Tuple[PinMesh, List[int]]]]:
@@ -724,7 +840,9 @@ class RectangularPinMesh(PinMesh):
                             for y_index in y_material_map
                             for x_index in x_material_map]
 
-            return RectangularPinMesh(xvals, yvals, zvals, ndivx, ndivy, ndivz), material_map
+            pinmesh = RectangularPinMesh(xvals, yvals, zvals, ndivx, ndivy, ndivz,
+                                         rounding_rel_tol=self.rounding_rel_tol)
+            return pinmesh, material_map
 
         x_mid = self.xvals[-1] / 2.0
         y_mid = self.yvals[-1] / 2.0
@@ -826,6 +944,11 @@ class GeneralCylindricalPinMesh(PinMesh):
     ndivz : List[int]
         The number of equally spaced flat source regions to use when
         dividing the grid defined by zval
+    comments : Dict[Optional[int], Comments]
+        The comments of the `pinmesh` line (key: None)
+    rounding_rel_tol : float, optional
+        Relative tolerance for rounding the stored X/Y bounds and radii.
+        Defaults to ``ROUNDING_RELATIVE_TOLERANCE``.
 
     Attributes
     ----------
@@ -923,7 +1046,11 @@ class GeneralCylindricalPinMesh(PinMesh):
         ndivr   : List[int],
         ndiva   : List[int],
         ndivz   : List[int],
+        comments: Dict[Optional[int], Comments] = None,
+        *,
+        rounding_rel_tol: float = TOL,
     ):
+        super().__init__(rounding_rel_tol=rounding_rel_tol)
         assert len(r) > 0, f"len(r) = {len(r)}"
         assert all(val > 0. for val in r), f"r = {r}"
         assert xMin < xMax, f"xMin = {xMin}, xMax = {xMax}"
@@ -933,48 +1060,54 @@ class GeneralCylindricalPinMesh(PinMesh):
         assert all(val > 0 for val in ndivr), f"ndivr = {ndivr}"
         assert all(val > 0 for val in ndiva), f"ndiva = {ndiva}"
 
-        self._r       = r
-        self._xMin    = xMin
-        self._xMax    = xMax
-        self._yMin    = yMin
-        self._yMax    = yMax
+        self._r       = self._round_interfaces(r, 'R')
+        self._xMin, self._xMax = self._round_bounds(xMin, xMax)
+        self._yMin, self._yMax = self._round_bounds(yMin, yMax)
         self._ndivr   = ndivr
         self._ndiva   = ndiva
 
-        self.set_axial_mesh(zvals, ndivz)
+        self._set_axial_mesh(zvals, ndivz)
+        self._comments = dict(comments) if comments else {}
+
+    def _round_bounds(self, lower: float, upper: float) -> Tuple[float, float]:
+        """Round each pin width and anchor equal-width slices to the same grid."""
+        width = upper - lower
+        reference_edge = remainder(lower, width)
+        lower_edge_index = round((lower - reference_edge) / width)
+
+        tolerance = self.rounding_rel_tol
+        rounded_width = Decimal(str(relative_round(width, tolerance)))
+        roundoff = 4 * max(ulp(lower), ulp(upper))
+        if abs(reference_edge) <= roundoff:
+            rounded_reference_edge = Decimal(0)
+        elif isclose(abs(reference_edge), width / 2, rel_tol=0.0, abs_tol=roundoff):
+            # The two possible reference edges must differ by one rounded width.
+            rounded_reference_edge = (rounded_width / 2).copy_sign(Decimal(reference_edge))
+        else:
+            rounded_reference_edge = Decimal(str(relative_round(reference_edge, tolerance)))
+
+        rounded_lower = rounded_reference_edge + lower_edge_index * rounded_width
+        rounded_upper = rounded_lower + rounded_width
+        bounds = float(rounded_lower), float(rounded_upper)
+        if bounds[0] >= bounds[1]:
+            raise ValueError(f"Rounding collapses pin bounds ({lower}, {upper}) at tolerance {tolerance}")
+        return bounds
 
 
     def __eq__(self, other: Any) -> bool:
         if self is other:
             return True
-        return (isinstance(other, GeneralCylindricalPinMesh)   and
-                allclose(self.r,     other.r,     rtol=TOL)    and
-                isclose( self.xMin,  other.xMin,  rel_tol=TOL) and
-                isclose( self.xMax,  other.xMax,  rel_tol=TOL) and
-                isclose( self.yMin,  other.yMin,  rel_tol=TOL) and
-                isclose( self.yMax,  other.yMax,  rel_tol=TOL) and
-                allclose(self.zvals, other.zvals, rtol=TOL)    and
-                allclose(self.ndivr, other.ndivr, rtol=TOL)    and
-                allclose(self.ndiva, other.ndiva, rtol=TOL)    and
-                allclose(self.ndivz, other.ndivz, rtol=TOL)
-               )
+        return isinstance(other, GeneralCylindricalPinMesh) and self._geometry_key() == other._geometry_key()
 
 
     def __hash__(self) -> int:
         if self._cached_hash is None:
-            pitches = {key : relative_round(val, TOL) for key, val in self.pitch.items()}
-            self._cached_hash = hash((relative_round(self.xMin, TOL),
-                                      relative_round(self.xMax, TOL),
-                                      relative_round(self.yMin, TOL),
-                                      relative_round(self.yMax, TOL),
-                                      tuple(relative_round(val, TOL) for val in self.r),
-                                      tuple(relative_round(val, TOL) for val in self.zvals),
-                                      tuple(relative_round(val, TOL) for val in self.ndivr),
-                                      tuple(relative_round(val, TOL) for val in self.ndiva),
-                                      tuple(relative_round(val, TOL) for val in self.ndivz),
-                                      tuple(sorted(pitches)),
-                                      self.number_of_material_regions))
+            self._cached_hash = hash(self._geometry_key())
         return self._cached_hash
+
+    def _cross_section_key(self) -> tuple:
+        return ('gcyl', self.xMin, self.xMax, self.yMin, self.yMax,
+                tuple(self.r), tuple(self.ndivr), tuple(self.ndiva))
 
 
     def write_to_string(self, prefix: str = "", mpact_ids: Dict[PinMesh, int] = None) -> str:
@@ -983,14 +1116,33 @@ class GeneralCylindricalPinMesh(PinMesh):
             f"GCYL PinMesh with bounds {self.xMin, self.yMin, self.xMax, self.yMax} " + \
             f"and radii {self.r} has no radial interface which intersects the bounds"
 
-        mpact_id = 1 if mpact_ids is None else mpact_ids[self]
-        string = prefix
-        string += f"pinmesh {mpact_id} gcyl {list_to_str(self._r_inside_bounds)} / " \
-               +  f"{list_to_str([self._xMin, self._xMax, self._yMin, self._yMax])} / " \
-               +  f"{list_to_str(self._zvals)} / {list_to_str(self._ndivr_inside_bounds)} / " \
-               +  f"{list_to_str(self._ndiva_inside_bounds)} / {list_to_str(self._ndivz)}\n"
+        assert_keys_written(self.comments, ())
 
-        return string
+        mpact_id = 1 if mpact_ids is None else mpact_ids[self]
+        bounds = [self.xMin, self.xMax, self.yMin, self.yMax]
+        string =  f"pinmesh {mpact_id} gcyl {list_to_str(self._r_inside_bounds, rel_tol=None)} / " \
+               +  f"{list_to_str(bounds, rel_tol=None)} / " \
+               +  f"{list_to_str(self._zvals, rel_tol=None)} / {list_to_str(self._ndivr_inside_bounds, compress=True)} / " \
+               +  f"{list_to_str(self._ndiva_inside_bounds, compress=True)} / {list_to_str(self._ndivz, compress=True)}"
+
+        return write_line(prefix, string, self.comments.get(None))
+
+    @staticmethod
+    def from_card(card: Card) -> Tuple[str, GeneralCylindricalPinMesh]:
+        # A cyl pin mesh is a gcyl one centred in a square of side <pitch>
+        mesh_type             = "cyl" if PinMesh._read_header(card)[1].lower() == "cyl" else "gcyl"
+        name, lists, comments = PinMesh._read_card(card, mesh_type)
+        r, bounds, zvals      = ([to_float(*value) for value in values] for values in lists[:3])
+        ndivr, ndiva, ndivz   = ([to_int(*value) for value in values] for values in lists[3:])
+        if mesh_type == "cyl":
+            assert len(bounds) == 1, f"line {card.number}: pitch = {bounds}, expected one value"
+            bounds = [-bounds[0] / 2., bounds[0] / 2.] * 2
+        assert len(bounds) == 4, f"line {card.number}: bounds = {bounds}, expected xMin xMax yMin yMax"
+        try:
+            pinmesh = GeneralCylindricalPinMesh(r, *bounds, zvals, ndivr, ndiva, ndivz, comments)
+        except (AssertionError, ValueError) as error:
+            raise type(error)(f"line {card.number}: {error}") from error
+        return name, pinmesh
 
     def subdivide(self, subdivisions: PinMesh.Subdivisions) -> Tuple[GeneralCylindricalPinMesh, List[int]]:
         """Return a copy with additional radial and axial material interfaces.
@@ -1090,7 +1242,8 @@ class GeneralCylindricalPinMesh(PinMesh):
                         for radial_region_index in radial_material_map]
 
         pinmesh = GeneralCylindricalPinMesh(new_r, self.xMin, self.xMax, self.yMin, self.yMax,
-                                            new_zvals, new_ndivr, new_ndiva, new_ndivz)
+                                            new_zvals, new_ndivr, new_ndiva, new_ndivz,
+                                            rounding_rel_tol=self.rounding_rel_tol)
         return pinmesh, material_map
 
     def divide_into_quadrants(self) -> List[List[Tuple[PinMesh, List[int]]]]:
@@ -1115,7 +1268,8 @@ class GeneralCylindricalPinMesh(PinMesh):
                           yMin: float,
                           yMax: float) -> Tuple[PinMesh, List[int]]:
             pinmesh = GeneralCylindricalPinMesh(self.r[:], xMin, xMax, yMin, yMax,
-                                                self.zvals[:], self.ndivr[:], self.ndiva[:], self.ndivz[:])
+                                                self.zvals[:], self.ndivr[:], self.ndiva[:], self.ndivz[:],
+                                                rounding_rel_tol=self.rounding_rel_tol)
             return pinmesh, material_map[:]
 
         x_mid = (self.xMin + self.xMax) / 2.0
@@ -1128,8 +1282,8 @@ class GeneralCylindricalPinMesh(PinMesh):
 
 
     def _set_pitch(self) -> None:
-        self._pitch = {'X' : self.xMax - self.xMin,
-                       'Y' : self.yMax - self.yMin,
+        self._pitch = {'X' : float(Decimal(str(self.xMax)) - Decimal(str(self.xMin))),
+                       'Y' : float(Decimal(str(self.yMax)) - Decimal(str(self.yMin))),
                        'Z' : self.zvals[-1]}
 
     def _set_number_of_material_regions(self) -> None:
@@ -1138,21 +1292,13 @@ class GeneralCylindricalPinMesh(PinMesh):
 
     def _set_regions_inside_bounds(self) -> None:
 
-        corners = [hypot(self.xMin, self.yMin), hypot(self.xMin, self.yMax),
-                   hypot(self.xMax, self.yMin), hypot(self.xMax, self.yMax)]
-
-        def circle_encloses_box(r):
-            return all(corner < r for corner in corners)
-
-        def box_overlaps_circle(r):
-            return  not(all(r < corner or isclose(r, corner) for corner in corners) and
-                       (self.xMin > 0.0 and self.yMin > 0.0 or
-                        self.xMin > 0.0 and self.yMax < 0.0 or
-                        self.xMax < 0.0 and self.yMin > 0.0 or
-                        self.xMin > 0.0 and self.yMax < 0.0))
-
-        radii_inside_bounds = [i for i,r in enumerate(self.r)
-                               if box_overlaps_circle(r) and not circle_encloses_box(r)]
+        closest_x = max(self.xMin, -self.xMax, 0.0)
+        closest_y = max(self.yMin, -self.yMax, 0.0)
+        closest_distance = hypot(closest_x, closest_y)
+        farthest_distance = hypot(max(abs(self.xMin), abs(self.xMax)),
+                                  max(abs(self.yMin), abs(self.yMax)))
+        radii_inside_bounds = [index for index, radius in enumerate(self.r)
+                               if closest_distance < radius < farthest_distance]
 
         if not radii_inside_bounds:
             self._r_inside_bounds = []
@@ -1192,3 +1338,27 @@ class GeneralCylindricalPinMesh(PinMesh):
 
         _ = material_cache
         raise NotImplementedError("Overlay not implemented for GeneralCylindricalPinMesh")
+
+
+def pinmesh_from_card(card: Card) -> Tuple[str, PinMesh]:
+    """ Function for reading a pin mesh from a pinmesh card of an MPACT input deck, with the class its type names
+
+    A cyl pin mesh is read as a GeneralCylindricalPinMesh centred in a square of side <pitch>.
+
+    Parameters
+    ----------
+    card : Card
+        The pinmesh card, as split by split_deck
+
+    Returns
+    -------
+    Tuple[str, PinMesh]
+        The pin mesh name, as written, and the pin mesh
+    """
+
+    pinmesh_classes = {"rec": RectangularPinMesh, "gcyl": GeneralCylindricalPinMesh, "cyl": GeneralCylindricalPinMesh}
+    # pylint: disable-next=protected-access
+    mesh_type = PinMesh._read_header(card)[1]
+    if mesh_type.lower() not in pinmesh_classes:
+        raise NotImplementedError(f"line {card.number}: pinmesh type {mesh_type} is not supported")
+    return pinmesh_classes[mesh_type.lower()].from_card(card)

@@ -1,13 +1,21 @@
-from typing import List, Union, TypeVar, Callable, Any, Literal
+from __future__ import annotations
+from typing import List, Union, TypeVar, Callable, Any, Literal, Optional, Sequence, Collection, Dict, TYPE_CHECKING
 from collections.abc import Hashable
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Context, Decimal, ROUND_HALF_UP
+from itertools import groupby
 import math
 from contextlib import contextmanager
 from concurrent.futures import ProcessPoolExecutor, as_completed
+import io
 import os
+import pickle
+import re
 
 import numpy as np
 import openmc
+
+if TYPE_CHECKING:
+    from mpactpy.material import Material
 
 # The relative tolerance for rounding floating point numbers
 ROUNDING_RELATIVE_TOLERANCE = 1E-5
@@ -17,6 +25,12 @@ AVOGADRO = openmc.data.AVOGADRO
 
 # Room Temperature in Kelvin
 ROOM_TEMPERATURE = 293.6
+
+# The pattern of a floating point number in an MPACT input deck
+FLOAT_PATTERN = r"[+-]?(\d+\.?\d*|\.\d+)([eEdD][+-]?\d+)?"
+
+# The pattern of a repeated token r*n in an MPACT input deck
+REPEAT_PATTERN = r"(\d+)\*([^*]+)"
 
 RadialDivisionType = Literal["equal_thickness", "equal_volume"]
 
@@ -177,19 +191,27 @@ def relative_round(value: float, rel_tol: float = ROUNDING_RELATIVE_TOLERANCE) -
 
     Notes:
     ------
-    - Dynamically adjusts the number of decimal places based on the relative tolerance
-      and the magnitude of the value.
-    - The rounding ensures consistency with comparisons using math.isclose with the same rel_tol.
+    - Rounds to the power of ten set by the relative tolerance and the magnitude of the
+      value, which may be left of the decimal point (e.g. 123456789.0 -> 123457000.0).
+    - Non-finite values (inf, nan) are returned unchanged.
+    - Values within rel_tol of each other may still round differently if they fall on
+      opposite sides of a rounding boundary.
     """
     assert rel_tol > 0.
 
     if value == 0:
         return 0.0
 
+    if not math.isfinite(value):
+        return value
+
     abs_tol       = rel_tol * abs(value)
-    decimals      = max(0, int(math.ceil(-math.log10(abs_tol))))
-    quantization  = Decimal(f'1e-{decimals}')
-    rounded_value = Decimal(value).quantize(quantization, rounding=ROUND_HALF_UP)
+    log_abs_tol   = math.log10(abs_tol) if 0 < abs_tol < math.inf else math.log10(rel_tol) + math.log10(abs(value))
+    decimals      = int(math.ceil(-log_abs_tol))
+    quantization  = Decimal(f'1e{-decimals}')
+    exact_value   = Decimal(value)
+    precision     = max(exact_value.adjusted() + decimals + 2, 1)
+    rounded_value = exact_value.quantize(quantization, rounding=ROUND_HALF_UP, context=Context(prec=precision))
     return float(rounded_value)
 
 
@@ -226,11 +248,11 @@ def allclose(rhs:  List[Union[float, int]],
 
 def num_to_str(num:          Union[float, int],
                print_length: int = None,
-               rel_tol:      float = ROUNDING_RELATIVE_TOLERANCE) -> str:
+               rel_tol:      Optional[float] = ROUNDING_RELATIVE_TOLERANCE) -> str:
     """Convert a numerical value to a canonical MPACT input string.
 
-    Floating point values are rounded before writing so values that are equal
-    within the writer tolerance produce identical text in MPACT cards.
+    Floating point values are rounded with `relative_round()` before writing, so
+    values that round alike produce identical text in MPACT cards.
 
     Parameters
     ----------
@@ -238,8 +260,8 @@ def num_to_str(num:          Union[float, int],
         The number to convert to a string.
     print_length : int
         The print spacing for the string.
-    rel_tol : float
-        The relative tolerance for rounding floating point values.
+    rel_tol : Optional[float]
+        The relative tolerance for rounding floats. Use None for stored values.
 
     Returns
     -------
@@ -247,7 +269,7 @@ def num_to_str(num:          Union[float, int],
         The number as a string.
     """
 
-    if isinstance(num, float):
+    if isinstance(num, float) and rel_tol is not None:
         num = relative_round(num, rel_tol)
         if math.isclose(num, round(num)):
             return f"{num:.1f}" if print_length is None else f"{num:{print_length}.1f}"
@@ -257,8 +279,9 @@ def num_to_str(num:          Union[float, int],
 
 def list_to_str(input_list:   List[Union[float, int]],
                 print_length: int = None,
-                rel_tol:      float = ROUNDING_RELATIVE_TOLERANCE) -> str:
-    """ Converts a list of numerical values to an equally spaced string
+                rel_tol:      Optional[float] = ROUNDING_RELATIVE_TOLERANCE,
+                compress:     bool = False) -> str:
+    """ Converts a list of numerical values to a space-separated string
 
     Parameters
     ----------
@@ -266,8 +289,10 @@ def list_to_str(input_list:   List[Union[float, int]],
         The list to be converted to a string
     print_length : int
         The print spacing for the string
-    rel_tol : float
-        The relative tolerance for rounding floating point values.
+    rel_tol : Optional[float]
+        The relative tolerance for rounding floats. Use None for stored values.
+    compress : bool
+        Whether to write each run of equal values as r*n (not with print_length)
 
     Returns
     -------
@@ -275,7 +300,100 @@ def list_to_str(input_list:   List[Union[float, int]],
         The list as a string
     """
 
-    return ' '.join(num_to_str(x, print_length, rel_tol) for x in input_list)
+    assert not (compress and print_length), f"print_length = {print_length}, expected None with compress"
+
+    tokens = [num_to_str(x, print_length, rel_tol) for x in input_list]
+    return ' '.join(compress_repeats(tokens) if compress else tokens)
+
+
+def expand_repeats(tokens: List[str], number: int) -> List[str]:
+    """ Function for expanding the repeated tokens of an input line (e.g. 3*4 is 4 4 4)
+
+    Parameters
+    ----------
+    tokens : List[str]
+        The tokens of the line
+    number : int
+        The line number, for error messages
+
+    Returns
+    -------
+    List[str]
+        The tokens with each r*n token replaced by r copies of n
+    """
+
+    expanded = []
+    for token in tokens:
+        if "*" not in token:
+            expanded.append(token)
+            continue
+        match = re.fullmatch(REPEAT_PATTERN, token)
+        assert match, f"line {number}: token = {token}, expected r*n with an integer r"
+        expanded += [match.group(2)] * int(match.group(1))
+    return expanded
+
+
+def compress_repeats(tokens: List[str]) -> List[str]:
+    """ Function for writing each run of repeated tokens as r*n (e.g. 4 4 4 is 3*4), the inverse of expand_repeats
+
+    Parameters
+    ----------
+    tokens : List[str]
+        The tokens of the line
+
+    Returns
+    -------
+    List[str]
+        The tokens with each run of r > 1 equal tokens n replaced by r*n
+    """
+
+    compressed = []
+    for token, run in groupby(tokens):
+        count = len(list(run))
+        compressed.append(token if count == 1 else f"{count}*{token}")
+    return compressed
+
+
+def to_float(token: str, number: int) -> float:
+    """ Function for reading a floating point number, including Fortran-style exponents (e.g. 1.0d0)
+
+    Parameters
+    ----------
+    token : str
+        The token to read
+    number : int
+        The line number, for error messages
+
+    Returns
+    -------
+    float
+        The value of the token
+    """
+
+    assert re.fullmatch(FLOAT_PATTERN, token), \
+        f"line {number}: token = {token}, expected a floating point number"
+    return float(token.replace("d", "e").replace("D", "e"))
+
+
+def to_int(token: str, number: int) -> int:
+    """ Function for reading a non-negative integer
+
+    Parameters
+    ----------
+    token : str
+        The token to read
+    number : int
+        The line number, for error messages
+
+    Returns
+    -------
+    int
+        The value of the token
+    """
+
+    assert re.fullmatch(r"\d+", token), f"line {number}: token = {token}, expected a non-negative integer"
+    return int(token)
+
 
 T = TypeVar('T', bound=Hashable)
 
@@ -293,6 +411,67 @@ def unique(elements: List[T]) -> List[T]:
         The list of unique elements
     """
     return list(dict.fromkeys(elements))
+
+
+def unique_instances(elements: List[T]) -> List[T]:
+    """ Function for extracting the unique instances of a list while preserving the original order of the elements
+
+    Unlike unique, elements that are equal but are different instances are all kept.
+
+    Parameters
+    ----------
+    elements : List[T]
+        The list of elements from which the unique instances will be identified
+
+    Returns
+    -------
+    List[T]
+        The list of unique instances
+    """
+    return list({id(element): element for element in elements}.values())
+
+
+def build_material_sharing_map(materials: Collection[Material],
+                               share: Optional[Dict[Material, Material]] = None,
+                               exclude: Optional[Collection[Material]] = None,
+                               keep: Optional[Collection[Material]] = None) -> Dict[int, Material]:
+    """Map material instance IDs to preserved or shared material instances.
+
+    Parameters
+    ----------
+    materials : Collection[Material]
+        Material instances to map. For equal materials without an existing
+        representative in share, the first eligible instance encountered becomes
+        the representative.
+    share : Optional[Dict[Material, Material]]
+        Representatives keyed by equivalent materials. Materials not kept or
+        excluded are added in place when no equivalent key exists. If omitted,
+        a new mapping is used.
+    exclude : Optional[Collection[Material]]
+        Materials matched by equality whose instances retain themselves, even if
+        an equivalent representative exists in share. Defaults to no exclusions.
+    keep : Optional[Collection[Material]]
+        Material objects matched by identity that retain themselves. These
+        instances are included in the result even if absent from materials.
+        Equal but distinct objects remain eligible for sharing unless excluded.
+        Defaults to keeping none.
+
+    Returns
+    -------
+    Dict[int, Material]
+        Replacement material keyed by the id() of each input or kept instance.
+        Preserved instances map to themselves; other instances map to the
+        representative selected through share.
+    """
+    if share is None:
+        share = {}
+    exclude = exclude or ()
+    replacements = {id(material): material for material in keep or ()}
+    for material in materials:
+        key = id(material)
+        if key not in replacements:
+            replacements[key] = material if material in exclude else share.setdefault(material, material)
+    return replacements
 
 
 def is_rectangular(map_2D: List[List[T]]) -> bool:
@@ -320,7 +499,7 @@ def atomic_mass(name: str) -> float:
     Parameters
     ----------
     name : str
-        Isotope (e.g., 'U235') or element (e.g., 'U')
+        Isotope (e.g., 'U235') or element (e.g., 'U'), or its MPACT name (e.g., 'C_in_Graphite', 'Ag110m')
 
     Returns
     -------
@@ -334,6 +513,11 @@ def atomic_mass(name: str) -> float:
     """
 
     name = name.strip()
+
+    try:
+        return openmc.data.atomic_mass(name)
+    except KeyError:
+        name = re.sub(r"(?<=\d)m$", "", name.split("_")[0])
 
     try:
         return openmc.data.atomic_mass(name)
@@ -368,12 +552,53 @@ def temporary_environment(var: str, value: str):
         else:
             del os.environ[var]
 
+class _InstancePickler(pickle.Pickler):
+    """ A pickler which writes each of the given instances as its index in the list """
+
+    def __init__(self, file: io.BytesIO, instances: Sequence[Any]):
+        super().__init__(file)
+        self._indices = {id(instance): i for i, instance in enumerate(instances)}
+
+    def persistent_id(self, obj: Any) -> Optional[int]:
+        return self._indices.get(id(obj))
+
+
+class _InstanceUnpickler(pickle.Unpickler):
+    """ An unpickler which reads each index written by an _InstancePickler as that instance """
+
+    def __init__(self, file: io.BytesIO, instances: Sequence[Any]):
+        super().__init__(file)
+        self._instances = instances
+
+    def persistent_load(self, pid: int) -> Any:
+        return self._instances[pid]
+
+
+def _dumps(obj: Any, instances: Sequence[Any]) -> bytes:
+    """ Pickles an object, writing each of the given instances as a reference """
+    file = io.BytesIO()
+    _InstancePickler(file, instances).dump(obj)
+    return file.getvalue()
+
+
+def _loads(data: bytes, instances: Sequence[Any]) -> Any:
+    """ Unpickles an object written by _dumps, reading each reference as the given instance """
+    return _InstanceUnpickler(io.BytesIO(data), instances).load()
+
+
+def _process_pickled_chunk(worker_function: Callable[..., Any], data: bytes, instances: Sequence[Any]) -> bytes:
+    """ Runs a worker function on a chunk pickled by _dumps, and pickles its results the same way """
+    chunk, worker_args = _loads(data, instances)
+    return _dumps(worker_function(chunk, *worker_args), instances)
+
+
 S = TypeVar('S')
 R = TypeVar('R')
 def process_parallel_work(work_items:      List[S],
                           worker_function: Callable[..., R],
                           num_processes:   int,
-                          *worker_args:    Any) -> List[R]:
+                          *worker_args:    Any,
+                          instances:       Sequence[Any] = ()) -> List[R]:
     """Process work items in parallel using chunked distribution.
 
     Parameters
@@ -387,6 +612,9 @@ def process_parallel_work(work_items:      List[S],
         Maximum number of processes to use
     *worker_args : Any
         Additional arguments to pass to the worker function
+    instances : Sequence[Any]
+        Objects in the work items, arguments and results which come back from the
+        workers as these same instances, rather than as copies
 
     Returns
     -------
@@ -406,14 +634,14 @@ def process_parallel_work(work_items:      List[S],
 
     with ProcessPoolExecutor(max_workers=min(num_processes, len(work_chunks))) as executor:
         future_to_chunk_index = {
-            executor.submit(worker_function, chunk, *worker_args): i
+            executor.submit(_process_pickled_chunk, worker_function, _dumps((chunk, worker_args), instances), instances): i
             for i, chunk in enumerate(work_chunks)
         }
 
         chunk_results = [None] * len(work_chunks)
         for future in as_completed(future_to_chunk_index):
             chunk_index = future_to_chunk_index[future]
-            chunk_results[chunk_index] = future.result()
+            chunk_results[chunk_index] = _loads(future.result(), instances)
 
     # Flatten results maintaining order
     results = []

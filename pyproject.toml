@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mpactpy"
-version = "0.1.0"
+dynamic = ["version"]
 authors = [
   { name="Cole Gentry", email="cole.gentry@austin.utexas.edu" },
 ]
@@ -35,6 +35,9 @@ test = [
     "pylint",
 ]
 
+[tool.setuptools.dynamic]
+version = {attr = "mpactpy.version.__version__"}
+
 [project.urls]
 Homepage = "https://github.com/UT-Computational-NE/MPACTPy"
 Issues = "https://github.com/UT-Computational-NE/MPACTPy/issues"
@@ -63,6 +66,7 @@ disable = [
     "too-many-statements",
     "too-many-nested-blocks",
     "too-many-instance-attributes",
+    "too-many-public-methods",
     "unspecified-encoding",
     "unused-variable"
 ]

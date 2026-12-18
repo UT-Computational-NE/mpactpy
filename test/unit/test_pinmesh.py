@@ -1,12 +1,14 @@
 import pytest
 from math import isclose, pi
+from copy import copy
 
 from numpy.testing import assert_allclose
 import openmc
 
 from mpactpy.utils import ROUNDING_RELATIVE_TOLERANCE
+from mpactpy.deck import split_deck
 from mpactpy import Material
-from mpactpy import PinMesh, RectangularPinMesh, GeneralCylindricalPinMesh
+from mpactpy import PinMesh, RectangularPinMesh, GeneralCylindricalPinMesh, Comments, pinmesh_from_card
 
 TOL = ROUNDING_RELATIVE_TOLERANCE * 1E-2
 
@@ -71,7 +73,7 @@ def rectangular_pinmesh():
 def equal_rectangular_pinmesh():
     xvals = [1.0*(1+TOL), 2.0*(1-TOL), 3.0*(1+TOL)]
     yvals = [1.0*(1-TOL), 2.0*(1+TOL), 3.0*(1+TOL)]
-    zvals = [1.0*(1+TOL), 2.0*(1+TOL), 3.0*(1-TOL)]
+    zvals = [1.0, 2.0, 3.0]
     ndivx = [10, 10, 10]
     ndivy = [10, 10, 10]
     ndivz = [5, 5, 5]
@@ -139,8 +141,26 @@ def test_rectangular_pinmesh_hash(rectangular_pinmesh,
 
 def test_rectangular_pinmesh_write_to_string(rectangular_pinmesh):
     output = rectangular_pinmesh.write_to_string(prefix="  ", mpact_ids={rectangular_pinmesh: 42})
-    expected_output = "  pinmesh 42 rec 1.0 2.0 3.0 / 1.0 2.0 3.0 / 1.0 2.0 3.0 / 10 10 10 / 10 10 10 / 5 5 5\n"
+    expected_output = "  pinmesh 42 rec 1.0 2.0 3.0 / 1.0 2.0 3.0 / 1.0 2.0 3.0 / 3*10 / 3*10 / 3*5\n"
     assert output == expected_output
+
+    comments = {None: Comments(["PINMESH  ID  TYPE"], "moderator")}
+    pinmesh  = RectangularPinMesh([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0],
+                                  [10, 10, 10], [10, 10, 10], [5, 5, 5], comments)
+    output = pinmesh.write_to_string(prefix="  ", mpact_ids={rectangular_pinmesh: 42})
+    expected_output = ("  !PINMESH  ID  TYPE\n"
+                       "  pinmesh 42 rec 1.0 2.0 3.0 / 1.0 2.0 3.0 / 1.0 2.0 3.0 / 3*10 / 3*10 / 3*5 !moderator\n")
+    assert output == expected_output
+
+    copied_pinmesh = copy(pinmesh)
+    copied_pinmesh.set_axial_mesh([1.0, 2.0, 3.0], [5, 5, 5])
+    assert copied_pinmesh.write_to_string(prefix="  ", mpact_ids={pinmesh: 42}) == expected_output.replace(" !moderator", "")
+    assert pinmesh.write_to_string(prefix="  ", mpact_ids={pinmesh: 42}) == expected_output
+
+    pinmesh.comments[0] = Comments()
+    assert 0 not in comments
+    with pytest.raises(AssertionError):
+        pinmesh.write_to_string()
 
 def test_rectangular_pinmesh_subdivide(rectangular_pinmesh):
     subdivisions = RectangularPinMesh.Subdivisions(subd_x=[2, 1, 1], subd_y=[1, 2, 1], subd_z=[1, 1, 2])
@@ -237,7 +257,7 @@ def equal_general_cylindrical_pinmesh():
     r = [0.5*(1+TOL), 1.0*(1-TOL), 1.5*(1+TOL)]
     xMin, xMax = -1.0*(1+TOL), 1.0*(1-TOL)
     yMin, yMax = -1.0*(1-TOL), 1.0*(1+TOL)
-    zvals = [1.0*(1-TOL), 2.0*(1+TOL), 3.0*(1-TOL)]
+    zvals = [1.0, 2.0, 3.0]
     ndivr = [1, 2, 2]
     ndiva = [8, 8, 8, 8, 8, 8]
     ndivz = [5, 5, 5]
@@ -283,8 +303,24 @@ def test_general_cylindrical_pinmesh_hash(general_cylindrical_pinmesh,
 
 def test_general_cylindrical_pinmesh_write_to_string(general_cylindrical_pinmesh):
     output = general_cylindrical_pinmesh.write_to_string(prefix="  ", mpact_ids={general_cylindrical_pinmesh: 42})
-    expected_output = "  pinmesh 42 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 8 8 8 8 / 5 5 5\n"
+    expected_output = "  pinmesh 42 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 4*8 / 3*5\n"
     assert output == expected_output
+
+    pinmesh = GeneralCylindricalPinMesh([0.5, 1.0], -1.0, 0.0, 0.0, 1.0, [1.0], [1, 1], [8, 8, 8], [1])
+    assert pinmesh.write_to_string() == "pinmesh 1 gcyl 0.5 1.0 / -1.0 0.0 0.0 1.0 / 1.0 / 2*1 / 3*8 / 1\n"
+
+    comments = {None: Comments(["PINMESH  ID  TYPE"], "fuel")}
+    pinmesh  = GeneralCylindricalPinMesh([0.5, 1.0, 1.5], -1.0, 1.0, -1.0, 1.0, [1.0, 2.0, 3.0],
+                                         [1, 2, 2], [8, 8, 8, 8, 8, 8], [5, 5, 5], comments)
+    output = pinmesh.write_to_string(prefix="  ", mpact_ids={general_cylindrical_pinmesh: 42})
+    expected_output = ("  !PINMESH  ID  TYPE\n"
+                       "  pinmesh 42 gcyl 0.5 1.0 / -1.0 1.0 -1.0 1.0 / 1.0 2.0 3.0 / 1 2 / 4*8 / 3*5 !fuel\n")
+    assert output == expected_output
+
+    pinmesh.comments[0] = Comments()
+    assert 0 not in comments
+    with pytest.raises(AssertionError):
+        pinmesh.write_to_string()
 
 def test_general_cylindrical_pinmesh_subdivide(general_cylindrical_pinmesh):
     subdivisions = GeneralCylindricalPinMesh.Subdivisions(subd_r=[2, 1, 1, 2], subd_z=[1, 2, 1])
@@ -313,3 +349,83 @@ def test_general_cylindrical_pinmesh_divide_into_quadrants(general_cylindrical_p
             assert pinmesh.ndiva == general_cylindrical_pinmesh.ndiva
             assert pinmesh.ndivz == general_cylindrical_pinmesh.ndivz
             assert material_map == expected_material_map
+
+def read_pinmesh(text):
+    return pinmesh_from_card(split_deck("GEOM\n" + text)[0].cards[0])
+
+def test_pinmesh_from_card():
+    comments = {None: Comments(["PINMESH  ID  TYPE"], "moderator")}
+    pinmesh  = RectangularPinMesh([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0],
+                                  [10, 10, 10], [10, 10, 10], [5, 5, 5], comments)
+    name, read = read_pinmesh(pinmesh.write_to_string(prefix="  ", mpact_ids={pinmesh: 42}))
+    assert name == "42"
+    assert isinstance(read, RectangularPinMesh)
+    assert read == pinmesh
+    assert read.comments == comments
+
+    comments = {None: Comments(["PINMESH  ID  TYPE"], "fuel")}
+    pinmesh  = GeneralCylindricalPinMesh([0.5, 1.0, 1.25], -1.0, 1.0, -1.0, 1.0, [1.0, 2.0, 3.0],
+                                         [1, 2, 2], [8, 8, 8, 8, 8, 8], [5, 5, 5], comments)
+    name, read = read_pinmesh(pinmesh.write_to_string(prefix="  ", mpact_ids={pinmesh: 42}))
+    assert name == "42"
+    assert isinstance(read, GeneralCylindricalPinMesh)
+    assert read == pinmesh
+    assert read.comments == comments
+
+    name, read = read_pinmesh("  pinmesh 0005 GCYL 1.50749 1.51638 1.5875 1.91135 / -1.88515 0 0 2.17678 "
+                              "/ 6.9342 / 7 1 1 1 / 11*32 / 1 !NW transient rod\n")
+    assert name == "0005"
+    assert read == GeneralCylindricalPinMesh([1.50749, 1.51638, 1.5875, 1.91135], -1.88515, 0.0, 0.0, 2.17678,
+                                             [6.9342], [7, 1, 1, 1], [32] * 11, [1])
+    assert read.comments == {None: Comments([], "NW transient rod")}
+    assert read_pinmesh("  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 1.0 / 1.0d0 / 1 / 2*8 / 1\n")[1] == \
+           GeneralCylindricalPinMesh([0.5], -1.0, 1.0, -1.0, 1.0, [1.0], [1], [8, 8], [1])
+
+    name, read = read_pinmesh("  !above\n  Pinmesh 007 rec 1.0 2.0 / 2.0 !first\n"
+                              "  !between\n    / 3.0d0 / 2*5\n    / 5 / 1 !last\n")
+    assert name == "007"
+    assert read == RectangularPinMesh([1.0, 2.0], [2.0], [3.0], [5, 5], [5], [1])
+    assert read.comments == {None: Comments(["above", "between", "last"], "first")}
+    assert read_pinmesh("  pinmesh 1\n    rec 1.0 / 1.0\n    / 1.0 / 5 / 5 / 1\n") == \
+           read_pinmesh("  pinmesh\n    1 rec 1.0/1.0/1.0 / 5 / 5 / 1\n")
+    assert read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n")[1].comments == {}
+    assert read_pinmesh("  !above\n  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n")[1].comments == {None: Comments(["above"])}
+
+    assert read_pinmesh("  pinmesh 1 CYL 0.5 / 1.26 / 1.0 / 1 / 8 8 / 1\n")[1] == \
+           GeneralCylindricalPinMesh([0.5], -0.63, 0.63, -0.63, 0.63, [1.0], [1], [8, 8], [1])
+
+    with pytest.raises(NotImplementedError, match="^line 2: pinmesh type hcyl"):
+        read_pinmesh("  pinmesh 1 hcyl 0.5 / 1.26 / 1.0 / 1 / 8 8 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2: pitch = \\[1.26, 1.26\\], expected one value"):
+        read_pinmesh("  pinmesh 1 cyl 0.5 / 1.26 1.26 / 1.0 / 1 / 8 8 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2:"):
+        read_pinmesh("  pin 1 1 / 1 2\n")
+    with pytest.raises(AssertionError, match="^line 2: pinmesh type = gcyl"):
+        card = split_deck("GEOM\n  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 1.0 / 1.0 / 1 / 2*8 / 1\n")[0].cards[0]
+        RectangularPinMesh.from_card(card)
+    with pytest.raises(AssertionError, match="^line 2:"):
+        read_pinmesh("  pinmesh 1\n")
+    with pytest.raises(AssertionError, match="^line 2: found 5 lists"):
+        read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5\n")
+    with pytest.raises(AssertionError, match="^line 2: found 7 lists"):
+        read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1 /\n")
+    with pytest.raises(AssertionError, match="^line 3:"):
+        read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0\n    / 5 / 5.0 / 1\n")
+    with pytest.raises(AssertionError, match="^line 3:"):
+        read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0\n    / 5 / 5 / x*2\n")
+    with pytest.raises(AssertionError, match="^line 3:"):
+        read_pinmesh("  pinmesh 1 rec 1.0\n    / x / 1.0 / 5 / 5 / 1\n")
+    with pytest.raises(ValueError, match="^line 2: Rounding"):
+        read_pinmesh("  pinmesh 1 rec 1.0 1.00000000001 / 1.0 / 1.0 / 1 1 / 1 / 1\n")
+    with pytest.raises(ValueError, match="^line 2: Rounding"):
+        read_pinmesh("  pinmesh 1 gcyl 0.5 0.50000000001 / -1.0 1.0 -1.0 1.0 / 1.0 / 1 1 / 3*8 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2:"):
+        read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5.0 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2:"):
+        read_pinmesh("  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 / 1.0 / 1 / 2*8 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2:"):
+        read_pinmesh("  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 1.0 / 1.0 / 1.0 / 2*8 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2: len\\(ndivx\\)"):
+        read_pinmesh("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 2*5 / 5 / 1\n")
+    with pytest.raises(AssertionError, match="^line 2: len\\(ndiva\\)"):
+        read_pinmesh("  pinmesh 1 gcyl 0.5 / -1.0 1.0 -1.0 1.0 / 1.0 / 1 / 8 / 1\n")

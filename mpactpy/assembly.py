@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import List, Any, Tuple, Optional, Dict, TypedDict
+from typing import List, Any, Tuple, Optional, Dict, TypedDict, Collection
 from math import isclose
 
 import openmc
@@ -8,7 +8,10 @@ from mpactpy.lattice import PinMesh, Lattice
 from mpactpy.module import Module
 from mpactpy.pin import Pin
 from mpactpy.material import Material
-from mpactpy.utils import list_to_str, unique, process_parallel_work
+from mpactpy.comments import Comments, write_line, assert_keys_written, lift_leading
+from mpactpy.deck import Card
+from mpactpy.utils import list_to_str, unique_instances, unique, process_parallel_work, build_material_sharing_map, \
+                          expand_repeats
 
 
 class Assembly():
@@ -18,6 +21,10 @@ class Assembly():
     ----------
     lattice_map : List[Lattice]
         1-D array of lattice names
+    comments : Dict[Optional[int], Comments]
+        The comments of each line of the `assembly` card
+        (key: None for the `assembly` line, 0 for the line of lattices).
+        The leading comments of the line of lattices are written above the `assembly` line.
 
     Attributes
     ----------
@@ -41,6 +48,10 @@ class Assembly():
         The unique pinmeshes contained in this assembly
     materials : List[Material]
         The unique materials contained in this assembly
+    comments : Dict[Optional[int], Comments]
+        The comments of each line of the `assembly` card
+        (key: None for the `assembly` line, 0 for the line of lattices).
+        The leading comments of the line of lattices are written above the `assembly` line.
     """
 
     class Pitch(TypedDict):
@@ -96,19 +107,28 @@ class Assembly():
     def materials(self) -> List[Material]:
         return self._materials
 
+    @property
+    def comments(self) -> Dict[Optional[int], Comments]:
+        return self._comments
 
-    def __init__(self, lattice_map: List[Lattice]):
+
+    def __init__(self, lattice_map: List[Lattice], comments: Dict[Optional[int], Comments] = None):
 
         self._cached_hash = None
 
-        assert len(lattice_map) > 0
+        assert len(lattice_map) > 0, "lattices = [], expected at least one"
 
         self._lattice_map = lattice_map
+        self._comments    = dict(comments) if comments else {}
 
-        assert all(isclose(lattice.mod_dim['X'], self.lattice_map[0].mod_dim['X']) for lattice in self.lattice_map)
-        assert all(isclose(lattice.mod_dim['Y'], self.lattice_map[0].mod_dim['Y']) for lattice in self.lattice_map)
-        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map)
-        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map)
+        assert all(isclose(lattice.mod_dim['X'], self.lattice_map[0].mod_dim['X']) for lattice in self.lattice_map), \
+            f"lattice X module dimensions = {[lattice.mod_dim['X'] for lattice in self.lattice_map]}, expected all equal"
+        assert all(isclose(lattice.mod_dim['Y'], self.lattice_map[0].mod_dim['Y']) for lattice in self.lattice_map), \
+            f"lattice Y module dimensions = {[lattice.mod_dim['Y'] for lattice in self.lattice_map]}, expected all equal"
+        assert all(lattice.nx == self.lattice_map[0].nx for lattice in self.lattice_map), \
+            f"lattice nx = {[lattice.nx for lattice in self.lattice_map]}, expected all equal"
+        assert all(lattice.ny == self.lattice_map[0].ny for lattice in self.lattice_map), \
+            f"lattice ny = {[lattice.ny for lattice in self.lattice_map]}, expected all equal"
 
         self._pitch  = {'X': self.lattice_map[0].pitch['X'],
                         'Y': self.lattice_map[0].pitch['Y']}
@@ -129,7 +149,7 @@ class Assembly():
         self._modules   = unique([module for lattice in self.lattices for module in lattice.modules])
         self._pins      = unique([pin for module in self.modules for pin in module.pins])
         self._pinmeshes = unique([pin.pinmesh for pin in self.pins])
-        self._materials = unique([material for pin in self.pins for material in pin.unique_materials])
+        self._materials = unique_instances([material for pin in self.pins for material in pin.unique_materials])
 
     def __eq__(self, other: Any) -> bool:
         if self is other:
@@ -142,6 +162,10 @@ class Assembly():
         if self._cached_hash is None:
             self._cached_hash = hash(tuple(self.lattice_map))
         return self._cached_hash
+
+    def __getstate__(self) -> Dict[str, Any]:
+        # String hashes differ between processes, so a cached hash must not be pickled
+        return {**self.__dict__, "_cached_hash": None}
 
     def write_to_string(self, prefix: str = "",
                         lattice_mpact_ids: Dict[Lattice, int] = None,
@@ -163,17 +187,60 @@ class Assembly():
             The string that represents the
         """
 
+        assert_keys_written(self.comments, [0])
+
         if lattice_mpact_ids is None:
             lattice = unique(lattice for lattice in self.lattice_map)
             lattice_mpact_ids = {lattice: i+1 for i, lattice in enumerate(lattice)}
 
         assembly_id = 1 if assembly_mpact_ids is None else assembly_mpact_ids[self]
 
-        string = prefix + f"assembly {assembly_id}\n"
+        comments = lift_leading(self.comments)
+        string   = write_line(prefix, f"assembly {assembly_id}", comments.get(None))
         lattices = [lattice_mpact_ids[lattice] for lattice in self.lattice_map]
-        string += prefix + prefix + f"{list_to_str(lattices)}\n"
+        string  += write_line(prefix + prefix, list_to_str(lattices, compress=True), comments.get(0))
         return string
 
+    @staticmethod
+    def from_card(card: Card, lattices: Dict[str, Lattice]) -> Tuple[str, Assembly]:
+        """ Method for reading an assembly from an `assembly` card of an MPACT input deck, the inverse of write_to_string
+
+        As MPACT reads the card, the lattice names must be on the line directly below the `assembly` line.
+        The comments of the `assembly` line are keyed by None, and those of the lattice names by 0.
+
+        Parameters
+        ----------
+        card : Card
+            The `assembly` card, as split by split_deck
+        lattices : Dict[str, Lattice]
+            The lattices read so far, keyed by name in upper case, since MPACT input is not case sensitive
+
+        Returns
+        -------
+        Tuple[str, Assembly]
+            The assembly name, as written, and the assembly
+        """
+
+        number, header = card.number, expand_repeats(card.lines[0].tokens, card.number)
+        assert header[0].lower() == "assembly", f"line {number}: expected assembly, found {header[0]}"
+        assert len(header) == 2, f"line {number}: inputs = {header[1:]}, expected <assembly_name>"
+        name = header[1]
+        assert len(card.lines) == 2 and card.lines[1].number == number + 1, \
+            f"line {number}: assembly {name}: expected the lattice names on line {number + 1} only, " \
+            f"with no comment-only or blank line above them"
+
+        line  = card.lines[1]
+        names = expand_repeats(line.tokens, line.number)
+        for lattice in names:
+            assert lattice.upper() in lattices, f"line {line.number}: assembly {name}: lattice {lattice} is not defined"
+        lattice_map = [lattices[lattice.upper()] for lattice in names]
+
+        comments = {key: line.comments for key, line in zip([None, 0], card.lines) if line.comments != Comments()}
+        try:
+            assembly = Assembly(lattice_map, comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: assembly {name}: {error}") from error
+        return name, assembly
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Assembly:
         """ Method for creating a new Assembly from an axial slice of this Assembly
@@ -316,23 +383,34 @@ class Assembly():
                                                   num_assembly_procs,
                                                   geometry,
                                                   child_policy,
-                                                  material_cache)
+                                                  material_cache,
+                                                  instances = self.materials + list(material_cache.values()))
 
         # Reconstruct the lattice map with overlaid lattices
         new_lattice_map = self.lattice_map[:]
         for (_, _, _, i), overlaid in zip(lattice_work, overlaid_lattices):
             new_lattice_map[i] = overlaid
 
-        shared = {material: material for material in material_cache.values()}
-        return Assembly([lattice.with_shared_materials(shared) for lattice in new_lattice_map])
+        share = {material: material for material in material_cache.values()}
+        return Assembly(new_lattice_map).with_shared_materials(share, keep=self.materials)
 
-    def with_shared_materials(self, shared: Dict[Material, Material]) -> Assembly:
-        """ Method for rebuilding this Assembly so that materials with the same composition are one instance
+    def with_shared_materials(self, share: Optional[Dict[Material, Material]] = None,
+                              exclude: Optional[Collection[Material]] = None,
+                              keep: Optional[Collection[Material]] = None) -> Assembly:
+        """ Method for rebuilding this Assembly so that materials with equal values and MPACT specifications are one instance
 
         Parameters
         ----------
-        shared : Dict[Material, Material]
-            The instance kept for each composition.  Compositions not yet in it are added.
+        share : Optional[Dict[Material, Material]]
+            The instance kept for each equivalent material. Missing materials are added.
+            If omitted, a new mapping is used for this operation.
+        exclude : Optional[Collection[Material]]
+            Materials equal to any entry retain their existing instances, even if
+            an equivalent material is already in share. Defaults to no exclusions.
+        keep : Optional[Collection[Material]]
+            Material objects matched by identity that retain their existing instances.
+            Equal but different objects are still eligible for sharing unless excluded.
+            Use a list to retain multiple equal instances. Defaults to keeping none.
 
         Returns
         -------
@@ -340,7 +418,14 @@ class Assembly():
             The rebuilt Assembly
         """
 
-        return Assembly([lattice.with_shared_materials(shared) for lattice in self.lattice_map])
+        replacements = build_material_sharing_map(self.materials, share, exclude, keep)
+        return self._with_materials(replacements)
+
+    def _with_materials(self, replacements: Dict[int, Material]) -> Assembly:
+        """Rebuild this assembly's lattices using the resolved material-instance mapping."""
+        # Child rebuilding methods are internal to this hierarchy traversal.
+        # pylint: disable-next=protected-access
+        return Assembly([lattice._with_materials(replacements) for lattice in self.lattice_map])
 
     @staticmethod
     def _process_lattice_chunk(lattice_chunk, geometry, child_policy, material_cache):

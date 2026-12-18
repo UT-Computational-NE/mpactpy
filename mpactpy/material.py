@@ -1,14 +1,18 @@
 from __future__ import annotations
-from typing import Dict, List, Optional, Any, Tuple, Union
+from typing import Collection, Dict, List, Mapping, Optional, Any, Tuple, Union
 from dataclasses import dataclass, field
 from collections import defaultdict
 from math import isclose
+from types import MappingProxyType
 
 import numpy as np
 import openmc
 
-from mpactpy.utils import atomic_mass, AVOGADRO, ROOM_TEMPERATURE, \
+from mpactpy.comments import Comments, write_line, drop_inline, assert_keys_written
+from mpactpy.deck import Card, Line
+from mpactpy.utils import atomic_mass, AVOGADRO, ROOM_TEMPERATURE, to_float, \
                           relative_round, ROUNDING_RELATIVE_TOLERANCE as TOL
+
 
 class Material():
     """ Class for specifying materials of an MPACT model
@@ -16,22 +20,47 @@ class Material():
     Parameters
     ----------
     temperature : float
-        The temperature (K)
+        The temperature, in `temperature_unit`
     number_densities : Dict[str, float]
         The isotopic number densities (atoms/b-cm)
         (key: isotope ID, value: number density)
+        Exactly one of `number_densities` and `percents` must be given.
     mpact_specs : MPACTSpecs
         Specifications for how the material should be handled in MPACT
+    temperature_unit : str
+        The temperature unit, in any case: 'K' (default), 'C', 'F' or 'R'
+    percents : Dict[str, float]
+        The isotopic percents, normalized to their sum
+        (key: isotope ID, value: percent)
+    percent_unit : str
+        The unit of the percents, in any case: 'at%' for atom percent (default) or 'wt%' for weight percent
+    density : float
+        The density (g/cc). Required with `percents`, otherwise computed from `number_densities`.
+    name : Optional[str]
+        The material name, written in double quotes if it has a space. It must start with an ASCII letter,
+        not be a unit string, and contain no '"', '\\', '!' or whitespace other than spaces.
+    comments : Dict[Optional[str], Comments]
+        The comments of each line of the `mat` card
+        (key: None for the `mat` line, else the isotope ID after replacements, e.g. 'H1')
 
     Attributes
     ----------
+    name : Optional[str]
+        The material name, if any
     density : float
         The density (g/cc)
     temperature : float
         The temperature (K)
-    number_densities : Dict[str, float]
-        The isotopic number densities (atoms/b-cm)
+    temperature_unit : str
+        The unit the temperature is written in
+    number_densities : Mapping[str, float]
+        The isotopic number densities (atoms/b-cm), read-only
         (key: isotope ID, value: number density)
+    percents : Optional[Dict[str, float]]
+        The isotopic percents the material was given in, if any
+        (key: isotope ID, value: percent)
+    percent_unit : str
+        The unit of the percents: 'at%' or 'wt%'
     is_fluid : bool
         Boolean flag indicating whether or not the material is a fluid
     is_depletable : bool
@@ -40,16 +69,21 @@ class Material():
         Boolean flag indicating whether or not the material has resonance data
     is_fuel : bool
         Boolean flag indicating whether or not the material is fuel
+    comments : Dict[Optional[str], Comments]
+        The comments of each line of the `mat` card
+        (key: None for the `mat` line, else the isotope ID after replacements, e.g. 'H1').
+        Setting the temperature drops the inline comment of the `mat` line and replaces this dict.
     """
 
-    @dataclass
+    @dataclass(frozen=True)
     class MPACTSpecs():
-        """ A dataclass for specifications for how a material should be handled in MPACT
+        """ Immutable specifications for how a material should be handled in MPACT
 
         Attributes
         ----------
-        replace_isotopes : Dict[str, str]
-            Dictionary of isotopes IDs to replace when writing the MPACT input
+        replace_isotopes : Mapping[str, str]
+            Read-only mapping of isotope IDs to replace when writing the MPACT input.
+            The supplied mapping is copied at construction.
             (key: original isotope ID, value: replacement isotope ID)
         is_fluid : bool
             Whether the material is a fluid (Default: False)
@@ -68,32 +102,31 @@ class Material():
             Section 4.5 pg 27
         """
 
-        replace_isotopes: Dict[str, str] = field(default_factory=dict)
+        replace_isotopes: Mapping[str, str] = field(default_factory=dict)
         is_fluid:         bool = False
         is_depletable:    bool = False
         has_resonance:    bool = False
         is_fuel:          bool = False
-        material_type:    int  = 0
+        material_type:    int  = field(init=False)
 
         def __post_init__(self):
 
-            material_type_mapping = {# Is_Fluid  Is_Depletable  Has_Resonance_Data  Is_Fuel
-                                    (   False,      False,           False,         False): 0,
-                                    (   True,       False,           False,         False): 1,
-                                    (   False,      True,            True,          True ): 2,
-                                    (   False,      True,            True,          False): 3,
-                                    (   False,      False,           True,          False): 4,
-                                    (   False,      True,            False,         False): 5,
-                                    (   True,       False,           True,          False): 6,
-                                    (   True,       True,            False,         False): 7,
-                                    (   True,       True,            True,          False): 8,
-                                    (   True,       True,            True,          True ): 9}
-
             key = (self.is_fluid, self.is_depletable, self.has_resonance, self.is_fuel)
-            assert key in material_type_mapping, f"Invalid material combination: {key}"
-            self.material_type = material_type_mapping[key]
+            assert key in MPACT_MATERIAL_TYPES, f"Invalid material combination: {key}"
+            object.__setattr__(self, "material_type", MPACT_MATERIAL_TYPES[key])
+            object.__setattr__(self, "replace_isotopes", MappingProxyType(dict(self.replace_isotopes)))
             assert all(value in MPACT_SUPPORTED_ISOTOPE_IDS for value in self.replace_isotopes.values()), \
                 f"Invalid replacement isotope ID: {self.replace_isotopes.values()}"
+
+        def __hash__(self) -> int:
+            return hash((self.is_fluid, self.is_depletable, self.has_resonance, self.is_fuel,
+                         tuple(sorted(self.replace_isotopes.items()))))
+
+        def __reduce__(self):
+            # Mapping proxies cannot be pickled directly. Reconstruct through the
+            # constructor to preserve immutability during copying and worker transfer.
+            return (type(self), (dict(self.replace_isotopes), self.is_fluid,
+                                 self.is_depletable, self.has_resonance, self.is_fuel))
 
         def using_fission_product_ids(self, exclude: Optional[List[str]] = None) -> Material.MPACTSpecs:
             """Return a copy that replaces isotopes with their fission-product IDs.
@@ -122,12 +155,16 @@ class Material():
             }
 
             return Material.MPACTSpecs(
-                replace_isotopes = fission_product_replacements | self.replace_isotopes,
+                replace_isotopes = fission_product_replacements | dict(self.replace_isotopes),
                 is_fluid         = self.is_fluid,
                 is_depletable    = self.is_depletable,
                 has_resonance    = self.has_resonance,
                 is_fuel          = self.is_fuel
             )
+
+    @property
+    def name(self) -> Optional[str]:
+        return self._name
 
     @property
     def density(self) -> float:
@@ -141,13 +178,32 @@ class Material():
     def temperature(self, temperature: float) -> None:
         assert temperature > 0., f"temperature = {temperature}"
         self._temperature = temperature
+        self._cached_key  = None
+        self._cached_hash = None
+        self._comments    = drop_inline(self._comments)
 
     @property
-    def number_densities(self) -> Dict[str, float]:
-        return self._number_densities
+    def temperature_unit(self) -> str:
+        return self._temperature_unit
 
     @property
-    def replace_isotopes(self) -> Dict[str, str]:
+    def comments(self) -> Dict[Optional[str], Comments]:
+        return self._comments
+
+    @property
+    def percents(self) -> Optional[Dict[str, float]]:
+        return self._percents
+
+    @property
+    def percent_unit(self) -> str:
+        return self._percent_unit
+
+    @property
+    def number_densities(self) -> Mapping[str, float]:
+        return MappingProxyType(self._number_densities)
+
+    @property
+    def replace_isotopes(self) -> Mapping[str, str]:
         return self._mpact_specs.replace_isotopes
 
     @property
@@ -168,40 +224,123 @@ class Material():
 
     def __init__(self,
                  temperature:                 float,
-                 number_densities:            Dict[str, float],
+                 number_densities:            Dict[str, float] = None,
                  mpact_specs:                 MPACTSpecs = None,
+                 temperature_unit:            str = "K",
+                 percents:                    Dict[str, float] = None,
+                 percent_unit:                str = "at%",
+                 density:                     float = None,
+                 name:                        Optional[str] = None,
+                 comments:                    Dict[Optional[str], Comments] = None,
     ):
 
+        self._cached_key  = None
         self._cached_hash = None
 
-        assert all(number_dens >= 0. for number_dens in number_densities.values()), \
-            f"number_densities = {number_densities}"
+        assert (number_densities is None) != (percents is None), \
+            f"number_densities = {number_densities}, percents = {percents}, expected exactly one"
+        assert temperature_unit.upper() in MPACT_TEMPERATURE_UNITS, f"temperature_unit = {temperature_unit}"
+        assert percent_unit.lower() in MPACT_PERCENT_UNITS, f"percent_unit = {percent_unit}"
+        assert name is None or (name[:1].isascii() and name[:1].isalpha() and
+                                name.upper() not in MPACT_UNIT_STRINGS    and
+                                name.isprintable()                        and
+                                not any(char in name for char in '"\\!')), f"name = {name}"
 
-        self.temperature       = temperature
+        self._name             = name
+        self._temperature_unit = temperature_unit.upper()
+        offset, scale          = MPACT_TEMPERATURE_UNITS[self._temperature_unit]
+        self._temperature      = (temperature + offset) * scale
+        assert self.temperature > 0., f"temperature = {temperature} {temperature_unit}"
+
         self._mpact_specs      = mpact_specs if mpact_specs else Material.MPACTSpecs()
-        self._number_densities = number_densities
-        self._density          = sum(num_dens * 1e24 * atomic_mass(iso) / AVOGADRO
-                                     for iso, num_dens in number_densities.items())
+        self._percents         = percents
+        self._percent_unit     = percent_unit.lower()
+        self._comments         = dict(comments) if comments else {}
+
+        if percents is None:
+            assert density is None, f"density = {density}, expected None with number_densities"
+            assert all(number_dens >= 0. for number_dens in number_densities.values()), \
+                f"number_densities = {number_densities}"
+            self._number_densities = dict(number_densities)
+            self._density          = sum(num_dens * 1e24 * atomic_mass(iso) / AVOGADRO
+                                         for iso, num_dens in number_densities.items())
+        else:
+            total = sum(percents.values())
+            assert density is not None and density > 0., f"density = {density}"
+            assert all(percent >= 0. for percent in percents.values()) and total > 0., \
+                f"percents = {percents}"
+            # MPACT normalizes over the isotopes it writes, so none may be dropped by write_to_string
+            assert all(self.replace_isotopes.get(iso, iso) in MPACT_SUPPORTED_ISOTOPE_IDS for iso in percents), \
+                f"percents = {percents}, expected only MPACT supported isotopes"
+            fracs = {iso: percent / total for iso, percent in percents.items()}
+            if self._percent_unit == "at%":
+                molar_mass     = sum(frac * atomic_mass(iso) for iso, frac in fracs.items())
+                moles_per_gram = {iso: frac / molar_mass for iso, frac in fracs.items()}
+            else:
+                moles_per_gram = {iso: frac / atomic_mass(iso) for iso, frac in fracs.items()}
+            self._number_densities = {iso: moles * density * AVOGADRO * 1e-24
+                                      for iso, moles in moles_per_gram.items()}
+            self._density          = density
 
     def __eq__(self, other: Any) -> bool:
         if self is other:
             return True
-        return (isinstance(other, Material)                                           and
-                self._mpact_specs.material_type == other._mpact_specs.material_type   and
-                isclose(self.temperature, other.temperature, rel_tol=TOL)             and
-                self.number_densities.keys() == other.number_densities.keys()         and
-                all(isclose(self.number_densities[iso], other.number_densities[iso], rel_tol=TOL)
-                    for iso in self.number_densities.keys())
-                )
+        return isinstance(other, Material) and self._key() == other._key()
 
     def __hash__(self) -> int:
         if self._cached_hash is None:
-            number_densities = sorted({iso: relative_round(numd, TOL)
-                                       for iso, numd in self.number_densities.items()})
-            self._cached_hash = hash((self._mpact_specs.material_type,
-                                     relative_round(self.temperature, TOL),
-                                     tuple(number_densities)))
+            self._cached_hash = hash(self._key())
         return self._cached_hash
+
+    def _key(self) -> tuple:
+        if self._cached_key is None:
+            number_densities = sorted((iso, relative_round(numd, TOL))
+                                      for iso, numd in self.number_densities.items())
+            self._cached_key = (self._mpact_specs,
+                                relative_round(self.temperature, TOL),
+                                tuple(number_densities))
+        return self._cached_key
+
+    def __getstate__(self) -> Dict[str, Any]:
+        # String hashes differ between processes, so a cached hash must not be pickled
+        return {**self.__dict__, "_cached_hash": None}
+
+    @staticmethod
+    def select_by_name(materials: Collection[Material],
+                       contains: Collection[str],
+                       *,
+                       case_sensitive: bool = False) -> List[Material]:
+        """Select materials whose names contain any of the supplied strings.
+
+        Parameters
+        ----------
+        materials : Collection[Material]
+            The material instances to search. Unnamed materials are skipped.
+        contains : Collection[str]
+            Name substrings to match. Empty strings are ignored.
+        case_sensitive : bool, optional
+            Match case exactly when True. Defaults to False.
+
+        Returns
+        -------
+        List[Material]
+            The matching original instances in iteration order. Distinct
+            instances with equal material properties are retained.
+        """
+        substrings = tuple(text if case_sensitive else text.casefold() for text in contains if text)
+        if not substrings:
+            return []
+
+        matches = []
+        for material in materials:
+            name = material.name
+            if not name:
+                continue
+            if not case_sensitive:
+                name = name.casefold()
+            if any(text in name for text in substrings):
+                matches.append(material)
+        return matches
 
     @dataclass
     class MixPolicy():
@@ -386,7 +525,8 @@ class Material():
 
         mpact_material = Material(temperature      = temperature,
                                   number_densities = number_densities,
-                                  mpact_specs      = mpact_specs)
+                                  mpact_specs      = mpact_specs,
+                                  name             = material.name or None)
         return mpact_material
 
     @staticmethod
@@ -500,7 +640,100 @@ class Material():
 
         return ZZZAAAI
 
-    def write_to_string(self, prefix: str = "", mpact_ids: Dict[Material, int] = None) -> str:
+    @staticmethod
+    def from_card(card: Card) -> Tuple[int, Material]:
+        """ Method for reading a material from a `mat` card of an MPACT input deck, the inverse of write_to_string
+
+        Isotopes are read by their MPACT isotope ID, so the material has no isotope replacements.
+        An unnamed material gets MPACT's default name, 'MAT <id>'.  The density is not read for
+        number densities, since the material computes it.  The comments of the `mat` line are
+        keyed by None, and those of each other line by the line's first isotope.  The comments
+        of a line that starts no isotope are dropped.
+
+        Parameters
+        ----------
+        card : Card
+            The `mat` card, as split by split_deck
+
+        Returns
+        -------
+        Tuple[int, Material]
+            The material ID and the material
+        """
+
+        number  = card.number
+        entries = [(line, token) for line in card.lines for token in line.tokens]
+        tokens  = [token for _, token in entries]
+        if "::" in tokens:
+            raise NotImplementedError(f"line {number}: the :: delimiter is not supported")
+        if "->" in tokens:
+            raise NotImplementedError(f"line {number}: the -> <libname> input is not supported")
+        assert "\\" in tokens, f"line {number}: expected the \\ delimiter"
+        delimiter = tokens.index("\\")
+
+        mpact_id, inputs      = Material._read_header(tokens[1:delimiter], number)
+        composition, comments = Material._read_body(entries[delimiter + 1:], card)
+        composition_input     = "percents" if "percent_unit" in inputs else "number_densities"
+        try:
+            material = Material(**inputs, **{composition_input: composition}, comments=comments)
+        except AssertionError as error:
+            raise AssertionError(f"line {number}: {error}") from error
+        return mpact_id, material
+
+    @staticmethod
+    def _read_header(tokens: List[str], number: int) -> Tuple[int, Dict[str, Any]]:
+        types = {material_type: flags for flags, material_type in MPACT_MATERIAL_TYPES.items()}
+        assert len(tokens) >= 2 and tokens[0].isdecimal() and tokens[1].isdecimal() and int(tokens[1]) in types, \
+            f"line {number}: id and type = {tokens[:2]}, expected <id> <type>"
+        mpact_id, flags, tokens = int(tokens[0]), types[int(tokens[1])], tokens[2:]
+
+        name = f"MAT {mpact_id}"
+        if tokens and (tokens[0][0] == '"' or tokens[0][0].isalpha()):
+            name, tokens = tokens[0], tokens[1:]
+            name         = name[1:-1] if len(name) > 1 and name[0] == name[-1] == '"' else name
+        percent_unit = None
+        if tokens and tokens[-1].lower() in MPACT_PERCENT_TAGS:
+            percent_unit, tokens = MPACT_PERCENT_TAGS[tokens[-1].lower()], tokens[:-1]
+
+        assert len(tokens) in (0, 2, 4), f"line {number}: inputs = {tokens}, expected <value> <unit> pairs"
+        values = {}
+        for value, unit in zip(tokens[::2], tokens[1::2]):
+            assert unit.upper() == "G/CC" or unit.upper() in MPACT_TEMPERATURE_UNITS, \
+                f"line {number}: unit = {unit}, expected g/cc or a temperature unit"
+            kind = "density" if unit.upper() == "G/CC" else "temperature"
+            assert kind not in values, f"line {number}: {kind} = {value} {unit}, expected one temperature and one density"
+            values[kind] = (to_float(value, number), unit)
+        temperature, temperature_unit = values.get("temperature", (MPACT_DEFAULT_TEMPERATURE, "K"))
+        density                       = values.get("density", (MPACT_DEFAULT_DENSITY, None))[0]
+        assert density > 0., f"line {number}: density = {density}, expected > 0"
+
+        inputs = {"temperature":      temperature,
+                  "temperature_unit": temperature_unit,
+                  "mpact_specs":      Material.MPACTSpecs({}, *flags),
+                  "name":             name}
+        if percent_unit is not None:
+            inputs |= {"percent_unit": percent_unit, "density": density}
+        return mpact_id, inputs
+
+    @staticmethod
+    def _read_body(entries: List[Tuple[Line, str]], card: Card) -> Tuple[Dict[str, float], Dict[Optional[str], Comments]]:
+        assert entries and len(entries) % 2 == 0, \
+            f"line {card.number}: inputs after \\ = {len(entries)}, expected <xsname> <num> pairs"
+        composition = {}
+        comments    = {} if card.lines[0].comments == Comments() else {None: card.lines[0].comments}
+        seen        = {card.number}
+        for (line, xsname), (_, num) in zip(entries[::2], entries[1::2]):
+            assert xsname.isdecimal() and int(xsname) in MPACT_ISOTOPE_NAMES, \
+                f"line {line.number}: isotope ID = {xsname}, expected an MPACT isotope ID"
+            iso = MPACT_ISOTOPE_NAMES[int(xsname)]
+            assert iso not in composition, f"line {line.number}: isotope ID = {xsname}, expected once"
+            composition[iso] = to_float(num, line.number)
+            if line.number not in seen and line.comments != Comments():
+                comments[iso] = line.comments
+            seen.add(line.number)
+        return composition, comments
+
+    def write_to_string(self, prefix: str = "", mpact_ids: Dict[int, int] = None) -> str:
         """ Method for writing the material to a string
 
         It should be noted that this method will only write out those elements / isotopes
@@ -510,12 +743,15 @@ class Material():
         Isotopes which are replaced with a common isotope (as defined in `self.replace_isotopes`)
         will have their number densities summed together and written as the replacement isotope.
 
+        A material given in percents is written in percents with its unit tag, and the
+        temperature is written in `temperature_unit`.
+
         Parameters
         ----------
         prefix : str
             A prefix with which to start each line of the written output string
-        mpact_ids : Dict[Material, int]
-            A collection of Materials and their corresponding MPACT IDs
+        mpact_ids : Dict[int, int]
+            The MPACT IDs of the Materials, keyed by the id() of each Material
 
         Returns
         -------
@@ -523,26 +759,53 @@ class Material():
             The string representing the material definition
         """
 
-        number_densities = {}
-        for iso, num_dens in self.number_densities.items():
-            if iso in self.replace_isotopes:
-                replacement_iso = self.replace_isotopes[iso]
-                if replacement_iso in number_densities:
-                    number_densities[replacement_iso] += num_dens
-                else:
-                    number_densities[replacement_iso] = num_dens
-            else:
-                number_densities[iso] = num_dens
+        composition       = self.number_densities if self.percents is None else self.percents
+        mpact_composition = {}
+        for iso, amount in sorted(composition.items()):
+            mpact_iso                    = self.replace_isotopes.get(iso, iso)
+            mpact_composition[mpact_iso] = mpact_composition.get(mpact_iso, 0) + amount
 
-        mpact_id = 1 if mpact_ids is None else mpact_ids[self]
-        string = prefix + f"mat {mpact_id} {self._mpact_specs.material_type} " + \
-                          f"{self.density} g/cc {self.temperature} K \\\n"
+        # Round off the noise of converting back from K, so a temperature is written as it was given
+        offset, scale = MPACT_TEMPERATURE_UNITS[self._temperature_unit]
+        temperature   = relative_round(self._temperature / scale - offset, TOL)
 
-        for iso, number_density in sorted(number_densities.items()):
+        assert_keys_written(self.comments, mpact_composition.keys() & MPACT_SUPPORTED_ISOTOPE_IDS.keys())
+
+        # The density of number densities is that of the isotopes written, as a reader computes it
+        density = self.density if self.percents is not None else \
+                  sum(amount * 1e24 * atomic_mass(iso) / AVOGADRO
+                      for iso, amount in mpact_composition.items() if iso in MPACT_SUPPORTED_ISOTOPE_IDS)
+
+        unit_tag = "" if self.percents is None else f" ({self.percent_unit})"
+        mpact_id = 1 if mpact_ids is None else mpact_ids[id(self)]
+        quote    = '"' if self.name is not None and " " in self.name else ""
+        # MPACT names an unnamed material 'MAT <id>'
+        name_tag = "" if self.name in (None, f"MAT {mpact_id}") else f"{quote}{self.name}{quote} "
+        string = write_line(prefix, f"mat {mpact_id} {self._mpact_specs.material_type} {name_tag}"
+                                    f"{density} g/cc {temperature} {self._temperature_unit}{unit_tag} \\",
+                            self.comments.get(None))
+
+        for iso, amount in sorted(mpact_composition.items()):
             if iso in MPACT_SUPPORTED_ISOTOPE_IDS:
-                string += prefix + prefix + f"{MPACT_SUPPORTED_ISOTOPE_IDS[iso]} {number_density}\n"
+                string += write_line(prefix + prefix, f"{MPACT_SUPPORTED_ISOTOPE_IDS[iso]} {amount}",
+                                     self.comments.get(iso))
 
         return string
+
+
+# MPACT material types (key: (is_fluid, is_depletable, has_resonance, is_fuel), value: type)
+# "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 27
+MPACT_MATERIAL_TYPES = {# Is_Fluid  Is_Depletable  Has_Resonance_Data  Is_Fuel
+                        (   False,      False,           False,         False): 0,
+                        (   True,       False,           False,         False): 1,
+                        (   False,      True,            True,          True ): 2,
+                        (   False,      True,            True,          False): 3,
+                        (   False,      False,           True,          False): 4,
+                        (   False,      True,            False,         False): 5,
+                        (   True,       False,           True,          False): 6,
+                        (   True,       True,            False,         False): 7,
+                        (   True,       True,            True,          False): 8,
+                        (   True,       True,            True,          True ): 9}
 
 
 # Elements which are only supported in MPACT with natural isotopic abundances
@@ -550,6 +813,35 @@ class Material():
 # ORNL/SPR-2021/2331, https://doi.org/10.2172/1887706 (2022)
 # Section 3.4 pg 8-14
 MPACT_NATURAL_ELEMENTS = [ 'C', 'Mg', 'Si', 'S', 'Cl', 'K', 'Ca', 'Ti', 'V']
+
+
+# Temperature units accepted by MPACT, as (offset, scale) converting to K: T_K = (T + offset) * scale
+# "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 27
+MPACT_TEMPERATURE_UNITS = {"K": (0.,     1.),
+                           "C": (273.15, 1.),
+                           "F": (459.67, 5./9.),
+                           "R": (0.,     5./9.)}
+
+
+# MPACT units for compositions given in percents
+# "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 28
+MPACT_PERCENT_UNITS = ["at%", "wt%"]
+
+
+# MPACT unit tags for compositions given in percents, in lower case (value: percent unit)
+# "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 28
+MPACT_PERCENT_TAGS = {"(at%)": "at%", "(%at)": "at%", "(wt%)": "wt%", "(%wt)": "wt%"}
+
+
+# MPACT default temperature (K) and density (g/cc) of a material
+# "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 27
+MPACT_DEFAULT_TEMPERATURE = 293.15
+MPACT_DEFAULT_DENSITY     = 1.0
+
+
+# MPACT unit strings, which a material name must not be
+# "MPACT Native Input User's Manual", Version 4.4, Section 4.5.1 pg 27-28
+MPACT_UNIT_STRINGS = [*MPACT_TEMPERATURE_UNITS, "G/CC", *(unit.upper() for unit in MPACT_PERCENT_UNITS)]
 
 
 # Isotopes with distinct MPACT IDs when present as fission products
@@ -901,3 +1193,7 @@ MPACT_SUPPORTED_ISOTOPE_IDS = {"H1": 1001,
                                "Cf250": 98250,
                                "Cf251": 98251,
                                "Cf252": 98252}
+
+
+# The isotope of each MPACT isotope ID, the inverse of MPACT_SUPPORTED_ISOTOPE_IDS
+MPACT_ISOTOPE_NAMES = {mpact_id: iso for iso, mpact_id in MPACT_SUPPORTED_ISOTOPE_IDS.items()}

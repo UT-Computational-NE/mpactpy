@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Dict, List, Any, Union, TypedDict, Tuple, Set, Optional
+from typing import Dict, List, Any, Union, TypedDict, Tuple, Optional, Collection
 from math import isclose, inf, isinf
 from copy import deepcopy
 from itertools import accumulate
@@ -7,8 +7,11 @@ from itertools import accumulate
 import openmc
 
 from mpactpy.material import Material
+from mpactpy.comments import Comments, write_line, assert_keys_written, join_comments
+from mpactpy.deck import Card
 from mpactpy.pinmesh import PinMesh, RectangularPinMesh, GeneralCylindricalPinMesh
-from mpactpy.utils import list_to_str, unique, equal_thickness_ndivs, equal_arc_length_ndivs
+from mpactpy.utils import list_to_str, unique_instances, equal_thickness_ndivs, equal_arc_length_ndivs, \
+                          build_material_sharing_map, expand_repeats, to_int, ROUNDING_RELATIVE_TOLERANCE as TOL
 
 
 class Pin():
@@ -22,6 +25,8 @@ class Pin():
         The materials used in each pin XSR. The number of
         entries must be equal to the number of uniform
         material regions defined in the pin mesh
+    comments : Dict[Optional[int], Comments]
+        The comments of the `pin` line (key: None)
 
     Attributes
     ----------
@@ -31,10 +36,12 @@ class Pin():
         The materials used in each pin XSR. The number of
         entries must be equal to the number of uniform
         material regions defined in the pin mesh
-    unique_materials : Set[Material]
+    unique_materials : List[Material]
         The unique materials used in this pin
     pitch : Pitch
         The pitch of the pin in each axis direction (keys: 'X', 'Y', 'Z') (cm)
+    comments : Dict[Optional[int], Comments]
+        The comments of the `pin` line (key: None)
     """
 
     class Pitch(TypedDict):
@@ -53,14 +60,18 @@ class Pin():
         return self._materials
 
     @property
-    def unique_materials(self) -> Set[Material]:
+    def unique_materials(self) -> List[Material]:
         return self._unique_materials
 
     @property
     def pitch(self) -> Pitch:
         return self._pinmesh.pitch
 
-    def __init__(self, pinmesh: PinMesh, materials: List[Material]):
+    @property
+    def comments(self) -> Dict[Optional[int], Comments]:
+        return self._comments
+
+    def __init__(self, pinmesh: PinMesh, materials: List[Material], comments: Dict[Optional[int], Comments] = None):
 
         self._cached_hash = None
 
@@ -70,24 +81,35 @@ class Pin():
 
         self._pinmesh          = pinmesh
         self._materials        = materials
-        self._unique_materials = set(materials)
+        self._unique_materials = unique_instances(materials)
+        self._material_ids     = tuple(map(id, materials))
+        self._comments         = dict(comments) if comments else {}
 
     def __eq__(self, other: Any) -> bool:
         if self is other:
             return True
-        return (isinstance(other, Pin)            and
-                self.pinmesh   == other.pinmesh   and
-                self.materials == other.materials
+        return (isinstance(other, Pin)                  and
+                self.pinmesh       == other.pinmesh     and
+                self._material_ids == other._material_ids
                )
 
     def __hash__(self) -> int:
         if self._cached_hash is None:
-            self._cached_hash = hash((self.pinmesh, tuple(self.materials)))
+            self._cached_hash = hash((self.pinmesh, self._material_ids))
         return self._cached_hash
+
+    def __getstate__(self) -> Dict[str, Any]:
+        # String hashes differ between processes, so a cached hash must not be pickled
+        return {**self.__dict__, "_cached_hash": None}
+
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        # The materials of a copy are new instances
+        self.__dict__.update(state)
+        self._material_ids = tuple(map(id, self._materials))
 
     def write_to_string(self,
                         prefix: str = "",
-                        material_mpact_ids: Dict[Material, int] = None,
+                        material_mpact_ids: Dict[int, int] = None,
                         pinmesh_mpact_ids: Dict[PinMesh, int] = None,
                         pin_mpact_ids: Dict[Pin, int] = None) -> str:
         """ Method for writing a pin to a string
@@ -96,8 +118,8 @@ class Pin():
         ---------
         prefix : str
             A prefix with which to start each line of the written output string
-        material_mpact_ids : Dict[Material, int]
-            A collection of Materials and their corresponding MPACT IDs
+        material_mpact_ids : Dict[int, int]
+            The MPACT IDs of the Materials, keyed by the id() of each Material
         pinmesh_mpact_ids : Dict[PinMesh, int]
             A collection of PinMeshes and their corresponding MPACT IDs
         pin_mpact_ids : Dict[Pin, int]
@@ -111,17 +133,62 @@ class Pin():
 
         assert self.pinmesh.regions_inside_bounds, \
             "Pin has no material regions inside its pinmesh bounds"
+        assert_keys_written(self.comments, ())
 
         if material_mpact_ids is None:
-            materials = unique(material for material in self.materials)
-            material_mpact_ids = {material: i for i, material in enumerate(materials)}
+            material_mpact_ids = {id(material): i for i, material in enumerate(self.unique_materials)}
 
         pinmesh_id = 1 if pinmesh_mpact_ids is None else pinmesh_mpact_ids[self.pinmesh]
         pin_id     = 1 if pin_mpact_ids     is None else pin_mpact_ids[self]
 
-        materials = [material_mpact_ids[self.materials[i]] for i in self.pinmesh.regions_inside_bounds]
-        string = prefix + f"pin {pin_id} {pinmesh_id} / {list_to_str(materials)}\n"
-        return string
+        materials = [material_mpact_ids[id(self.materials[i])] for i in self.pinmesh.regions_inside_bounds]
+        string    = f"pin {pin_id} {pinmesh_id} / {list_to_str(materials, compress=True)}"
+        return write_line(prefix, string, self.comments.get(None))
+
+    @staticmethod
+    def from_card(card: Card, pinmeshes: Dict[str, PinMesh], materials: Dict[int, Material]) -> Tuple[str, Pin]:
+        """ Method for reading a pin from a `pin` card of an MPACT input deck, the inverse of write_to_string
+
+        The pin mesh and materials are looked up by name and ID, so pins that use the same
+        material ID share one Material instance.  The card may run onto more lines.  The comments
+        of its continuation lines become comment-only lines above the card.
+
+        Parameters
+        ----------
+        card : Card
+            The `pin` card, as split by split_deck
+        pinmeshes : Dict[str, PinMesh]
+            The pin meshes read so far, keyed by name in upper case, since MPACT input is not case sensitive
+        materials : Dict[int, Material]
+            The materials read so far, keyed by MPACT ID
+
+        Returns
+        -------
+        Tuple[str, Pin]
+            The pin name, as written, and the pin
+        """
+
+        number  = card.number
+        entries = [(line, value) for line in card.lines for token in line.tokens
+                   for value in token.replace("/", " / ").split()]
+        tokens  = [value for _, value in entries]
+        assert tokens[0].lower() == "pin", f"line {number}: expected pin, found {tokens[0]}"
+        assert tokens.count("/") == 1 and tokens.index("/") == 3, \
+            f"line {number}: expected pin <pin_name> <pinmesh_name> / <mat_id_list>"
+
+        name, (line, pinmesh_name) = tokens[1], entries[2]
+        assert pinmesh_name.upper() in pinmeshes, f"line {line.number}: pin {name}: pinmesh {pinmesh_name} is not defined"
+        pinmesh = pinmeshes[pinmesh_name.upper()]
+
+        mpact_ids = [(line, to_int(repeat, line.number)) for line, value in entries[4:]
+                     for repeat in expand_repeats([value], line.number)]
+        for line, mpact_id in mpact_ids:
+            assert mpact_id in materials, f"line {line.number}: pin {name}: material {mpact_id} is not defined"
+        assert len(mpact_ids) == pinmesh.number_of_material_regions, \
+            f"line {number}: pin {name}: {len(mpact_ids)} materials, expected {pinmesh.number_of_material_regions}"
+
+        comments = join_comments([line.comments for line in card.lines])
+        return name, Pin(pinmesh, [materials[mpact_id] for _, mpact_id in mpact_ids], comments)
 
     def get_axial_slice(self, start_pos: float, stop_pos: float) -> Union[Pin, None]:
         """ Method for creating a new Pin from an axial slice of this Pin
@@ -159,6 +226,7 @@ class Pin():
                     break
 
         pinmesh = deepcopy(self.pinmesh)
+        pinmesh.comments.clear()
         pinmesh.set_axial_mesh(zvals, ndivz)
 
         num_mats_per_axial = int((self.pinmesh.number_of_material_regions) / len(self.pinmesh.zvals))
@@ -181,10 +249,11 @@ class Pin():
             The new combined pin
         """
 
-        pinmesh_template = deepcopy(self.pinmesh)
-        pinmesh_template.set_axial_mesh(pin.pinmesh.zvals, pin.pinmesh.ndivz)
+        assert self.pinmesh.radial_mesh_equals(pin.pinmesh), \
+            "Pin meshes of the two pins must have the same radial specifications"
 
-        assert pin.pinmesh == pinmesh_template, "Pin meshes of the two pins must have the same radial specifications"
+        pinmesh_template = deepcopy(self.pinmesh)
+        pinmesh_template.comments.clear()
 
         zvals  = self.pinmesh.zvals[:]
         zvals += [zval + zvals[-1] for zval in pin.pinmesh.zvals]
@@ -213,6 +282,7 @@ class Pin():
         """
 
         pinmesh = deepcopy(self.pinmesh)
+        pinmesh.comments.clear()
 
         assert len(pinmesh.zvals) == 1, \
             f"len(zvals) = {len(pinmesh.zvals)}, Pin must be strictly 2D"
@@ -254,7 +324,7 @@ class Pin():
                 for row in self.pinmesh.divide_into_quadrants()]
 
 
-    OverlayMask = Set[Material]
+    OverlayMask = Collection[Material]
 
     def has_overlay_work(self, include_only: Optional[OverlayMask] = None) -> bool:
         """Check if this pin has actual overlay work to do based on the include mask.
@@ -262,7 +332,8 @@ class Pin():
         Parameters
         ----------
         include_only : Optional[OverlayMask]
-            The set of materials to include for this pin
+            The materials to include for this pin, matched by instance.
+            A set keeps only one of several equal materials, so use a list for those.
 
         Returns
         -------
@@ -274,7 +345,8 @@ class Pin():
             return True
 
         # Check if pin contains any of the specified materials
-        return any(material in include_only for material in self.unique_materials)
+        included = {id(material) for material in include_only}
+        return any(id(material) in included for material in self.unique_materials)
 
     def overlay(self,
                 geometry:       openmc.Geometry,
@@ -292,8 +364,8 @@ class Pin():
             Offset of the OpenMC geometry's lower-left corner relative to the
             MPACT PinMesh lower-left. Default is (0.0, 0.0, 0.0)
         include_only : Optional[OverlayMask]
-            Specifies which MPACT elements should be considered during overlay.
-            If None, all elements are included.
+            The materials to overlay, matched by instance.
+            If None, all materials are included.
         overlay_policy : OverlayPolicy
             A configuration object specifying how a mesh overlay should be done.
         material_cache : Optional[Dict[int, Material]]
@@ -309,26 +381,36 @@ class Pin():
 
         material_cache = material_cache if material_cache is not None else overlay_policy.build_material_cache(geometry)
 
-        include_mats: Pin.OverlayMask = include_only if include_only else set(self.materials)
+        included = {id(material) for material in (include_only if include_only else self.materials)}
 
         openmc_materials = self.pinmesh.overlay(geometry, offset, overlay_policy, material_cache)
         assert len(openmc_materials) == len(self.materials), \
             f"len(openmc_materials) = {len(openmc_materials)} " + \
             f"len(self.materials) = {len(self.materials)}"
 
-        new_materials = [openmc_mat if openmc_mat and (old_mat in include_mats) else old_mat
+        new_materials = [openmc_mat if openmc_mat and id(old_mat) in included else old_mat
                          for openmc_mat, old_mat in zip(openmc_materials, self.materials)]
 
-        shared = {material: material for material in material_cache.values()}
-        return Pin(self.pinmesh, new_materials).with_shared_materials(shared)
+        share = {material: material for material in material_cache.values()}
+        return Pin(self.pinmesh, new_materials).with_shared_materials(share, keep=self.materials)
 
-    def with_shared_materials(self, shared: Dict[Material, Material]) -> Pin:
-        """ Method for rebuilding this Pin so that materials with the same composition are one instance
+    def with_shared_materials(self, share: Optional[Dict[Material, Material]] = None,
+                              exclude: Optional[Collection[Material]] = None,
+                              keep: Optional[Collection[Material]] = None) -> Pin:
+        """ Method for rebuilding this Pin so that materials with equal values and MPACT specifications are one instance
 
         Parameters
         ----------
-        shared : Dict[Material, Material]
-            The instance kept for each composition.  Compositions not yet in it are added.
+        share : Optional[Dict[Material, Material]]
+            The instance kept for each equivalent material. Missing materials are added.
+            If omitted, a new mapping is used for this operation.
+        exclude : Optional[Collection[Material]]
+            Materials equal to any entry retain their existing instances, even if
+            an equivalent material is already in share. Defaults to no exclusions.
+        keep : Optional[Collection[Material]]
+            Material objects matched by identity that retain their existing instances.
+            Equal but different objects are still eligible for sharing unless excluded.
+            Use a list to retain multiple equal instances. Defaults to keeping none.
 
         Returns
         -------
@@ -336,14 +418,20 @@ class Pin():
             The rebuilt Pin
         """
 
-        return Pin(self.pinmesh, [shared.setdefault(material, material) for material in self.materials])
+        replacements = build_material_sharing_map(self.materials, share, exclude, keep)
+        return self._with_materials(replacements)
+
+    def _with_materials(self, replacements: Dict[int, Material]) -> Pin:
+        """Rebuild this pin using the resolved material-instance mapping."""
+        return Pin(self.pinmesh, [replacements[id(material)] for material in self.materials])
 
 
 
 
 def build_rec_pin(thicknesses:             Dict[str, List[float]],
                   materials:               List[Material],
-                  target_cell_thicknesses: Optional[Dict[str, float]] = None) -> Pin:
+                  target_cell_thicknesses: Optional[Dict[str, float]] = None,
+                  *, rounding_rel_tol: float = TOL) -> Pin:
     """ Factory for building Rectangular Mesh Pins
 
     This factory, unlike construction via the "normal means" using
@@ -361,6 +449,8 @@ def build_rec_pin(thicknesses:             Dict[str, List[float]],
     target_cell_thicknesses : Optional[Dict[str, float]]
         The target side length of the cells (cm).  Defaults to infinity for dimensions where no targets provided.
         (keys: "X", "Y", "Z")
+    rounding_rel_tol : float
+        Relative tolerance used to round the X and Y coordinates.
 
     Returns
     -------
@@ -378,7 +468,8 @@ def build_rec_pin(thicknesses:             Dict[str, List[float]],
 
     ndiv = {axis: equal_thickness_ndivs(thicknesses[axis], target_cell_thicknesses[axis]) for axis in ["X", "Y", "Z"]}
     vals = {axis: list(accumulate(thicknesses[axis])) for axis in ["X", "Y", "Z"]}
-    mesh  = RectangularPinMesh(vals["X"], vals["Y"], vals["Z"], ndiv["X"], ndiv["Y"], ndiv["Z"])
+    mesh  = RectangularPinMesh(vals["X"], vals["Y"], vals["Z"], ndiv["X"], ndiv["Y"], ndiv["Z"],
+                               rounding_rel_tol=rounding_rel_tol)
     return Pin(mesh, materials)
 
 
@@ -386,7 +477,8 @@ def build_rec_pin(thicknesses:             Dict[str, List[float]],
 def build_gcyl_pin(bounds:                  Tuple[float, float, float, float],
                    thicknesses:             Dict[str, List[float]],
                    materials:               List[Material],
-                   target_cell_thicknesses: Optional[Dict[str, float]] = None) -> Pin:
+                   target_cell_thicknesses: Optional[Dict[str, float]] = None,
+                   *, rounding_rel_tol: float = TOL) -> Pin:
     """ Factory for building General Cylindrical Mesh Pins
 
     This factory, unlike construction via the "normal means" using
@@ -410,6 +502,8 @@ def build_gcyl_pin(bounds:                  Tuple[float, float, float, float],
     target_cell_thicknesses : Optional[Dict[str, float]]
         The target side length of the cells (cm). Defaults to infinity for dimensions where no targets provided.
         (keys: "R", "S", "Z")
+    rounding_rel_tol : float
+        Relative tolerance used to round the X/Y bounds and radii.
 
     Returns
     -------
@@ -444,7 +538,8 @@ def build_gcyl_pin(bounds:                  Tuple[float, float, float, float],
     ndivz = equal_thickness_ndivs(thicknesses["Z"], target_cell_thicknesses["Z"])
     zvals = list(accumulate(thicknesses["Z"]))
 
-    mesh = GeneralCylindricalPinMesh(r, xmin, xmax, ymin, ymax, zvals, ndivr, ndiva, ndivz)
+    mesh = GeneralCylindricalPinMesh(r, xmin, xmax, ymin, ymax, zvals, ndivr, ndiva, ndivz,
+                                     rounding_rel_tol=rounding_rel_tol)
     pin = Pin(mesh, materials)
 
     subd_r = equal_thickness_ndivs(thicknesses["R"], target_cell_thicknesses["R"])

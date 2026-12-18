@@ -1,8 +1,10 @@
 import pytest
+from copy import deepcopy
 from math import isclose
 from numpy.testing import assert_allclose
+from mpactpy.deck import split_deck
 from mpactpy import PinMesh, RectangularPinMesh, GeneralCylindricalPinMesh, Material, \
-                    Pin, build_rec_pin, build_gcyl_pin
+                    Pin, build_rec_pin, build_gcyl_pin, Comments
 from test.unit.test_material import material, equal_material, unequal_material
 from test.unit.test_pinmesh import general_cylindrical_pinmesh as pinmesh,\
                                    equal_general_cylindrical_pinmesh as equal_pinmesh,\
@@ -17,8 +19,8 @@ def pin(material, pinmesh):
     return Pin(pinmesh, materials)
 
 @pytest.fixture
-def equal_pin(equal_material, equal_pinmesh):
-    materials = [equal_material for _ in range(equal_pinmesh.number_of_material_regions)]
+def equal_pin(material, equal_pinmesh):
+    materials = [material for _ in range(equal_pinmesh.number_of_material_regions)]
     return Pin(equal_pinmesh, materials)
 
 @pytest.fixture
@@ -64,24 +66,113 @@ def test_pin_initialization(pin, pinmesh, material):
     assert pin.materials      == [material for _ in range(number_of_material_regions)]
     assert_allclose([pin.pitch[i] for i in ['X','Y','Z']], [2., 2., 3.])
 
-def test_pin_equality(pin, equal_pin, unequal_pin):
+    materials = [material] + [deepcopy(material)] * (number_of_material_regions - 1)
+    separate = Pin(pinmesh, materials)
+    assert len(separate.unique_materials) == 2
+    shared_materials = {}
+    for shared in [separate.with_shared_materials(), separate.with_shared_materials(share=shared_materials)]:
+        assert len(shared.unique_materials) == 1
+        assert all(mat is material for mat in shared.materials)
+    assert separate.materials[1] is materials[1]
+    assert len(separate.unique_materials) == 2
+    assert len(shared_materials) == 1
+    assert separate.with_shared_materials(shared_materials, exclude=[deepcopy(material)]) == separate
+    assert separate.with_shared_materials(share=shared_materials, keep=[separate.materials[-1]]) == separate
+    assert len(separate.with_shared_materials(keep=[deepcopy(separate.materials[0])]).unique_materials) == 1
+    plain = Material(material.temperature, dict(material.number_densities), Material.MPACTSpecs(is_fluid=True))
+    distinct = Pin(pinmesh, [plain] + materials[1:]).with_shared_materials()
+    assert len(distinct.unique_materials) == 2
+    mixed = Pin(pinmesh, [material, deepcopy(material), plain, deepcopy(plain)] + materials[4:])
+    excluded = mixed.with_shared_materials(exclude=[deepcopy(material)])
+    assert excluded.materials[0] is material
+    assert excluded.materials[1] is mixed.materials[1]
+    assert excluded.materials[2] is excluded.materials[3] is plain
+    mixed_shared = mixed.with_shared_materials(share={}, exclude=[deepcopy(plain)], keep=[material])
+    assert mixed_shared.materials[0] is material
+    assert mixed_shared.materials[1] is mixed_shared.materials[4]
+    assert mixed_shared.materials[1] is not material
+    assert mixed_shared.materials[2] is plain
+    assert mixed_shared.materials[3] is mixed.materials[3]
+
+def test_pin_equality(pin, equal_pin, unequal_pin, equal_material):
     assert pin == equal_pin
     assert pin != unequal_pin
+    assert pin != Pin(pin.pinmesh, [equal_material for _ in pin.materials])
+    pin_copy = deepcopy(pin)
+    assert pin_copy == Pin(pin_copy.pinmesh, pin_copy.materials)
 
 def test_pin_hash(pin, equal_pin, unequal_pin):
     assert hash(pin) == hash(equal_pin)
     assert hash(pin) != hash(unequal_pin)
 
-def test_pin_write_to_string(pin, pinmesh, material):
+def test_pin_write_to_string(pin, pinmesh, material, equal_material):
     output = pin.write_to_string(prefix="  ",
-                                 material_mpact_ids={material: 3},
+                                 material_mpact_ids={id(material): 3},
                                  pinmesh_mpact_ids={pinmesh: 2},
                                  pin_mpact_ids={pin: 1})
-    expected_output = "  pin 1 2 / 3 3 3 3 3 3 3 3 3\n"
+    expected_output = "  pin 1 2 / 9*3\n"
     assert output == expected_output
 
+    output = Pin(pinmesh, [equal_material] + pin.materials[1:]).write_to_string()
+    expected_output = "pin 1 1 / 0 8*1\n"
+    assert output == expected_output
+
+
+    comments      = {None: Comments(["PIN  ID  MESH / MATS"], "P00 fuel")}
+    commented_pin = Pin(pinmesh, pin.materials, comments)
+    output = commented_pin.write_to_string(prefix="  ",
+                                           material_mpact_ids={id(material): 3},
+                                           pinmesh_mpact_ids={pinmesh: 2},
+                                           pin_mpact_ids={pin: 1})
+    expected_output = ("  !PIN  ID  MESH / MATS\n"
+                       "  pin 1 2 / 9*3 !P00 fuel\n")
+    assert output == expected_output
+
+    commented_pin.comments[0] = Comments()
+    assert 0 not in comments
+    with pytest.raises(AssertionError):
+        commented_pin.write_to_string()
+
+def test_pin_from_card(material, unequal_material):
+    pinmesh   = GeneralCylindricalPinMesh([0.5, 1.0], -1.0, 1.0, -1.0, 1.0, [1.0], [1, 1], [8, 8, 8], [1])
+    materials = {7: material, 8: unequal_material}
+    def read(text):
+        return Pin.from_card(split_deck("GEOM\n" + text)[0].cards[0], {"5": pinmesh, "MESH": pinmesh}, materials)
+
+    comments = {None: Comments(["PIN  ID  MESH / MATS"], "P00 fuel")}
+    pin      = Pin(pinmesh, [unequal_material, material, material], comments)
+    name, read_pin = read(pin.write_to_string("  ", {id(material): 7, id(unequal_material): 8}, {pinmesh: 5}, {pin: 30100}))
+    assert name == "30100"
+    assert read_pin == pin
+    assert read_pin.comments == comments
+    assert read_pin.materials[1] is read_pin.materials[2] is material
+
+    name, read_pin = read("  !above\n  PIN 0100 5/8 !first\n  !between\n    2*7 !last\n")
+    assert name == "0100"
+    assert read_pin == pin
+    assert read_pin.comments == {None: Comments(["above", "between", "last"], "first")}
+    assert read("  pin 1\n    5 / 8 7 7\n")[1].comments == {}
+    assert read("  pin 1 Mesh / 8 2*7\n")[1] == pin
+
+    for text, match in [("  pin 1 05 / 8 2*7\n",      "^line 2: pin 1: pinmesh 05 is not defined"),
+                        ("  pin 1\n    6 / 8 2*7\n",  "^line 3: pin 1: pinmesh 6 is not defined"),
+                        ("  pin 1 5 / 8 7\n    9\n",  "^line 3: pin 1: material 9 is not defined"),
+                        ("  pin 1 5 / 8 7\n",         "^line 2: pin 1: 2 materials, expected 3"),
+                        ("  pin 1 5 8 2*7\n",         "^line 2: expected pin <pin_name>"),
+                        ("  pin 1 5 / 8 / 2*7\n",     "^line 2: expected pin <pin_name>"),
+                        ("  pin 1 / 8 2*7\n",         "^line 2: expected pin <pin_name>"),
+                        ("  pin 1 5 6 / 8 7 7\n",     "^line 2: expected pin <pin_name>"),
+                        ("  pin 1 5 / 8 7 7.0\n",     "^line 2: token = 7.0"),
+                        ("  pinmesh 1 rec 1.0 / 1.0 / 1.0 / 5 / 5 / 1\n", "^line 2: expected pin, found pinmesh")]:
+        with pytest.raises(AssertionError, match=match):
+            read(text)
+
 def test_pin_get_axial_slice(pin):
+    pin.pinmesh.comments[None] = Comments(inline="fuel")
     pin_slice = pin.get_axial_slice(0.5, 1.5)
+
+    assert pin_slice.pinmesh.comments == {}
+    assert pin.with_shared_materials({}).pinmesh.comments == {None: Comments(inline="fuel")}
 
     assert pin_slice.pinmesh.number_of_material_regions == 8
     assert pin_slice.pinmesh.regions_inside_bounds == [0, 1, 2, 4, 5, 6]
@@ -89,7 +180,10 @@ def test_pin_get_axial_slice(pin):
     assert_allclose(pin_slice.pinmesh.zvals, [0.5, 1.0])
 
 def test_pin_axial_merge(pin):
+    pin.pinmesh.comments[None] = Comments(inline="fuel")
     merged_pin = pin.axial_merge(pin)
+
+    assert merged_pin.pinmesh.comments == {}
 
     assert merged_pin.pinmesh.number_of_material_regions == 24
     assert len(merged_pin.materials) == 24
@@ -98,8 +192,10 @@ def test_pin_axial_merge(pin):
     assert_allclose(merged_pin.pinmesh.zvals, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
 
 def test_pin_with_height(pin, pin_2D):
+    pin_2D.pinmesh.comments[None] = Comments(inline="fuel")
     new_pin = pin_2D.with_height(3.0)
     assert isclose(new_pin.pitch["Z"], 3.0)
+    assert new_pin.pinmesh.comments == {}
 
     with pytest.raises(AssertionError, match=f"len\(zvals\) = {len(pin.pinmesh.zvals)}, Pin must be strictly 2D"):
         new_pin = pin.with_height(3.0)
@@ -165,6 +261,11 @@ def test_pin_overlay(openmc_pin, template_pin, template_material, overlay_materi
     pin          = template_pin.overlay(geometry, offset, include_only, overlay_policy, overlay_material_cache)
     expected_pin = overlay_pin
     assert pin == expected_pin
+
+    given = [deepcopy(template_material)] * 9 + [deepcopy(overlay_pin.materials[0])] * 9
+    pin   = Pin(template_pin.pinmesh, given + template_pin.materials[18:]).overlay(geometry, offset, include_only,
+                                                                                 overlay_policy, overlay_material_cache)
+    assert pin == Pin(template_pin.pinmesh, given + overlay_pin.materials[18:])
 
 
 def test_build_gcyl_pin(material):
