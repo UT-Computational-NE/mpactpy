@@ -2,7 +2,6 @@ from __future__ import annotations
 from typing import Dict, List, Tuple, Any, Optional, Union
 from dataclasses import dataclass
 from functools import lru_cache
-from math import isclose
 import re
 from mpactpy.comments import Comments
 from mpactpy.deck import Block
@@ -30,15 +29,6 @@ def _rounded_tokens(value: str) -> Tuple[Token, ...]:
     return tuple(relative_round(token, TOL) if isinstance(token, float) else token for token in _tokens(value))
 
 
-def _match(lhs: Any, rhs: Any) -> bool:
-    if lhs == rhs:
-        return True
-    if isinstance(lhs, float) and isinstance(rhs, float):
-        return isclose(lhs, rhs, rel_tol=TOL)
-    return (isinstance(lhs, tuple) and isinstance(rhs, tuple) and len(lhs) == len(rhs) and
-            all(map(_match, lhs, rhs)))
-
-
 class KeyValueBlock():
     """ An ordered collection of the input cards of an MPACT key/value block
 
@@ -53,7 +43,7 @@ class KeyValueBlock():
     are written as they were originally given.
 
     Card values are compared token by token: `r*n` repeats are expanded, numbers
-    are compared within MPACTPy's tolerance, and all other tokens exactly.
+    are compared after rounding with `relative_round()`, and all other tokens exactly.
 
     Comments describe the value on their line, so setting a card to a different value
     drops its comment unless a new comment is given or the comment is explicitly kept.
@@ -111,10 +101,7 @@ class KeyValueBlock():
     def __eq__(self, other: Any) -> bool:
         if self is other:
             return True
-        return (isinstance(other, KeyValueBlock)        and
-                self.name.lower() == other.name.lower() and
-                _match(self._cards(), other._cards())
-               )
+        return isinstance(other, KeyValueBlock) and self.snapshot() == other.snapshot()
 
     def __hash__(self) -> int:
         return hash(self.snapshot())
@@ -332,10 +319,6 @@ class KeyValueBlock():
                 line += f" !{entry.comment}"
             string += prefix + line + "\n"
         return string
-
-    def _cards(self) -> Tuple[Tuple[str, Tuple[Token, ...]], ...]:
-        return tuple((entry.keyword.lower(), _tokens(entry.value))
-                     for entry in self.entries if entry.keyword is not None)
 
     def _find(self, keyword: str) -> Optional[Entry]:
         return next((entry for entry in self.entries if self._matches(entry, keyword)), None)

@@ -191,10 +191,11 @@ def relative_round(value: float, rel_tol: float = ROUNDING_RELATIVE_TOLERANCE) -
 
     Notes:
     ------
-    - Dynamically adjusts the number of decimal places based on the relative tolerance
-      and the magnitude of the value.
+    - Rounds to the power of ten set by the relative tolerance and the magnitude of the
+      value, which may be left of the decimal point (e.g. 123456789.0 -> 123457000.0).
     - Non-finite values (inf, nan) are returned unchanged.
-    - The rounding ensures consistency with comparisons using math.isclose with the same rel_tol.
+    - Values within rel_tol of each other may still round differently if they fall on
+      opposite sides of a rounding boundary.
     """
     assert rel_tol > 0.
 
@@ -206,10 +207,10 @@ def relative_round(value: float, rel_tol: float = ROUNDING_RELATIVE_TOLERANCE) -
 
     abs_tol       = rel_tol * abs(value)
     log_abs_tol   = math.log10(abs_tol) if 0 < abs_tol < math.inf else math.log10(rel_tol) + math.log10(abs(value))
-    decimals      = max(0, int(math.ceil(-log_abs_tol)))
-    quantization  = Decimal(f'1e-{decimals}')
+    decimals      = int(math.ceil(-log_abs_tol))
+    quantization  = Decimal(f'1e{-decimals}')
     exact_value   = Decimal(value)
-    precision     = max(exact_value.adjusted(), 0) + decimals + 2
+    precision     = max(exact_value.adjusted() + decimals + 2, 1)
     rounded_value = exact_value.quantize(quantization, rounding=ROUND_HALF_UP, context=Context(prec=precision))
     return float(rounded_value)
 
@@ -250,8 +251,8 @@ def num_to_str(num:          Union[float, int],
                rel_tol:      Optional[float] = ROUNDING_RELATIVE_TOLERANCE) -> str:
     """Convert a numerical value to a canonical MPACT input string.
 
-    Floating point values are rounded before writing so values that are equal
-    within the writer tolerance produce identical text in MPACT cards.
+    Floating point values are rounded with `relative_round()` before writing, so
+    values that round alike produce identical text in MPACT cards.
 
     Parameters
     ----------
