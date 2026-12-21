@@ -5,11 +5,12 @@
 2. [Developer Tools](#developer-tools)
 
 ## Installation Instructions
-Installing MPACTPy using the following instructions will install the package along with the required dependencies.
-
-### End User Installation 
+### End User Installation
+MPACTPy depends on [OpenMC](https://docs.openmc.org) 0.15.2 or later, which is not on PyPI. Create an environment with OpenMC from conda-forge first (Linux and macOS), then install MPACTPy from PyPI:
 ```bash
-python -m pip install .
+conda create -n mpactpy -c conda-forge "openmc>=0.15.2"
+conda activate mpactpy
+python -m pip install mpactpy
 ```
 ### Developer Installation
 ```bash
