@@ -6,9 +6,10 @@
 
 ## Installation Instructions
 ### End User Installation
-MPACTPy depends on [OpenMC](https://docs.openmc.org) 0.15.2 or later, which is not on PyPI. Install OpenMC from conda-forge first (Linux and macOS, Python 3.11 or later), then install MPACTPy from PyPI:
+MPACTPy depends on [OpenMC](https://docs.openmc.org) 0.15.2 or later, which is not on PyPI. Create an environment with OpenMC from conda-forge first (Linux and macOS), then install MPACTPy from PyPI:
 ```bash
-conda install -c conda-forge "openmc>=0.15.2"
+conda create -n mpactpy -c conda-forge "openmc>=0.15.2"
+conda activate mpactpy
 python -m pip install mpactpy
 ```
 ### Developer Installation

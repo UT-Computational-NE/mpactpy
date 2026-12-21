@@ -2,6 +2,7 @@ name: MPACTPy Testing
 
 on:
   push:
+    branches: ["**"]
   workflow_call:
   workflow_dispatch:
   schedule:
@@ -13,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
 
     - name: Set Up Python and Conda
       uses: conda-incubator/setup-miniconda@v3
